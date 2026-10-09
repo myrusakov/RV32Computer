@@ -8,589 +8,673 @@
 
 namespace
 {
-    int32_t signExtend( const uint32_t value, const unsigned bitCount )
-    {
-        const uint32_t signBit = uint32_t{ 1 } << ( bitCount - 1U );
-        return static_cast<int32_t>( ( value ^ signBit ) - signBit );
-    }
-
-    std::string hexValue( const uint32_t value )
-    {
-        std::ostringstream stream;
-        stream << "0x" << std::hex << std::setw( 8 ) << std::setfill( '0' ) << value;
-        return stream.str();
-    }
+int32_t signExtend(const uint32_t value, const unsigned bitCount)
+{
+    const uint32_t signBit = uint32_t{1} << (bitCount - 1U);
+    return static_cast<int32_t>((value ^ signBit) - signBit);
 }
+
+std::string hexValue(const uint32_t value)
+{
+    std::ostringstream stream;
+    stream << "0x" << std::hex << std::setw(8) << std::setfill('0') << value;
+    return stream.str();
+}
+} // namespace
 
 namespace riscv32
 {
-    Machine::Machine( const std::size_t ramSize, const bool enableMExtension )
-        : _ram( ramSize )
-        , _enableMExtension( enableMExtension )
-    {}
+Machine::Machine(const std::size_t ramSize, const bool enableMExtension)
+    : _ram(ramSize), _enableMExtension(enableMExtension)
+{
+}
 
-    void Machine::reset( const uint32_t entryPoint )
+void Machine::reset(const uint32_t entryPoint)
+{
+    _registers.fill(0);
+    _pc = entryPoint;
+    _statistics = {};
+    _stopReason = StopReason::none;
+    _error.clear();
+}
+
+bool Machine::loadImage(const uint32_t address, const uint8_t* data, const std::size_t size)
+{
+    if (size == 0)
     {
-        _registers.fill( 0 );
-        _pc = entryPoint;
-        _statistics = {};
-        _stopReason = StopReason::none;
-        _error.clear();
+        return true;
+    }
+    if (data == nullptr)
+    {
+        return fail("Cannot load an image from a null pointer");
     }
 
-    bool Machine::loadImage( const uint32_t address, const uint8_t * data, const std::size_t size )
+    const uint64_t end = static_cast<uint64_t>(address) + size;
+    if (address >= ROM_BASE && end <= static_cast<uint64_t>(ROM_BASE) + ROM_SIZE)
     {
-        if ( size == 0 ) {
-            return true;
-        }
-        if ( data == nullptr ) {
-            return fail( "Cannot load an image from a null pointer" );
-        }
-
-        const uint64_t end = static_cast<uint64_t>( address ) + size;
-        if ( address >= ROM_BASE && end <= static_cast<uint64_t>( ROM_BASE ) + ROM_SIZE ) {
-            std::copy_n( data, size, _rom.begin() + ( address - ROM_BASE ) );
-            return true;
-        }
-        if ( address >= RAM_BASE && end <= static_cast<uint64_t>( RAM_BASE ) + _ram.size() ) {
-            std::copy_n( data, size, _ram.begin() + ( address - RAM_BASE ) );
-            return true;
-        }
-
-        return fail( "Image range is outside ROM and RAM at " + hexValue( address ) );
+        std::copy_n(data, size, _rom.begin() + (address - ROM_BASE));
+        return true;
     }
-
-    bool Machine::loadImage( const uint32_t address, const std::vector<uint8_t> & data )
+    if (address >= RAM_BASE && end <= static_cast<uint64_t>(RAM_BASE) + _ram.size())
     {
-        return loadImage( address, data.data(), data.size() );
-    }
-
-    bool Machine::zeroImage( const uint32_t address, const std::size_t size )
-    {
-        if ( size == 0 ) {
-            return true;
-        }
-
-        const uint64_t end = static_cast<uint64_t>( address ) + size;
-        if ( address >= ROM_BASE && end <= static_cast<uint64_t>( ROM_BASE ) + ROM_SIZE ) {
-            std::fill_n( _rom.begin() + ( address - ROM_BASE ), size, uint8_t{ 0 } );
-            return true;
-        }
-        if ( address >= RAM_BASE && end <= static_cast<uint64_t>( RAM_BASE ) + _ram.size() ) {
-            std::fill_n( _ram.begin() + ( address - RAM_BASE ), size, uint8_t{ 0 } );
-            return true;
-        }
-
-        return fail( "Zero-fill range is outside ROM and RAM at " + hexValue( address ) );
-    }
-
-    void Machine::setUartOutput( std::function<void( uint8_t )> output )
-    {
-        _uartOutput = std::move( output );
-    }
-
-    uint32_t Machine::programCounter() const
-    {
-        return _pc;
-    }
-
-    void Machine::setProgramCounter( const uint32_t value )
-    {
-        _pc = value;
-        _stopReason = StopReason::none;
-        _error.clear();
-    }
-
-    uint32_t Machine::registerValue( const std::size_t index ) const
-    {
-        return index < _registers.size() ? _registers[index] : 0;
-    }
-
-    void Machine::setRegister( const std::size_t index, const uint32_t value )
-    {
-        if ( index > 0 && index < _registers.size() ) {
-            _registers[index] = value;
-        }
-    }
-
-    uint32_t Machine::debugRead32( const uint32_t address ) const
-    {
-        uint32_t value = 0;
-        return readMapped( address, 4, value ) ? value : 0;
-    }
-
-    const Statistics & Machine::statistics() const
-    {
-        return _statistics;
-    }
-
-    StopReason Machine::stopReason() const
-    {
-        return _stopReason;
-    }
-
-    const std::string & Machine::error() const
-    {
-        return _error;
-    }
-
-    bool Machine::mExtensionEnabled() const
-    {
-        return _enableMExtension;
-    }
-
-    bool Machine::readMapped( const uint32_t address, const unsigned width, uint32_t & value ) const
-    {
-        const uint64_t end = static_cast<uint64_t>( address ) + width;
-        const uint8_t * source = nullptr;
-        if ( address >= ROM_BASE && end <= static_cast<uint64_t>( ROM_BASE ) + ROM_SIZE ) {
-            source = _rom.data() + ( address - ROM_BASE );
-        }
-        else if ( address >= RAM_BASE && end <= static_cast<uint64_t>( RAM_BASE ) + _ram.size() ) {
-            source = _ram.data() + ( address - RAM_BASE );
-        }
-        else {
-            return false;
-        }
-
-        value = 0;
-        for ( unsigned i = 0; i < width; ++i ) {
-            value |= static_cast<uint32_t>( source[i] ) << ( i * 8U );
-        }
+        std::copy_n(data, size, _ram.begin() + (address - RAM_BASE));
         return true;
     }
 
-    bool Machine::readMemory( const uint32_t address, const unsigned width, uint32_t & value, const bool instructionFetch )
+    return fail("Image range is outside ROM and RAM at " + hexValue(address));
+}
+
+bool Machine::loadImage(const uint32_t address, const std::vector<uint8_t>& data)
+{
+    return loadImage(address, data.data(), data.size());
+}
+
+bool Machine::zeroImage(const uint32_t address, const std::size_t size)
+{
+    if (size == 0)
     {
-        if ( ( width == 2U && ( address & 1U ) != 0U ) || ( width == 4U && ( address & 3U ) != 0U ) ) {
-            return fail( "Misaligned read at " + hexValue( address ) );
-        }
-
-        if ( instructionFetch ) {
-            ++_statistics.instructionFetches;
-        }
-        else {
-            ++_statistics.loads;
-        }
-
-        if ( readMapped( address, width, value ) ) {
-            return true;
-        }
-
-        if ( !instructionFetch && width == 4U && ( address == UART_TXDATA || address == UART_STATUS ) ) {
-            ++_statistics.mmioReads;
-            value = address == UART_STATUS ? 1U : 0U;
-            return true;
-        }
-
-        return fail( "Read from unmapped address " + hexValue( address ) );
-    }
-
-    bool Machine::writeMemory( const uint32_t address, const unsigned width, const uint32_t value )
-    {
-        if ( ( width == 2U && ( address & 1U ) != 0U ) || ( width == 4U && ( address & 3U ) != 0U ) ) {
-            return fail( "Misaligned write at " + hexValue( address ) );
-        }
-
-        ++_statistics.stores;
-        const uint64_t end = static_cast<uint64_t>( address ) + width;
-        if ( address >= RAM_BASE && end <= static_cast<uint64_t>( RAM_BASE ) + _ram.size() ) {
-            uint8_t * destination = _ram.data() + ( address - RAM_BASE );
-            for ( unsigned i = 0; i < width; ++i ) {
-                destination[i] = static_cast<uint8_t>( value >> ( i * 8U ) );
-            }
-            return true;
-        }
-
-        if ( address == UART_TXDATA ) {
-            ++_statistics.mmioWrites;
-            if ( _uartOutput ) {
-                _uartOutput( static_cast<uint8_t>( value ) );
-            }
-            return true;
-        }
-
-        if ( address >= ROM_BASE && end <= static_cast<uint64_t>( ROM_BASE ) + ROM_SIZE ) {
-            return fail( "Write to read-only ROM at " + hexValue( address ) );
-        }
-
-        return fail( "Write to unmapped address " + hexValue( address ) );
-    }
-
-    bool Machine::writeRegister( const uint32_t index, const uint32_t value )
-    {
-        if ( index != 0U ) {
-            _registers[index] = value;
-        }
         return true;
     }
 
-    bool Machine::fail( const std::string & message )
+    const uint64_t end = static_cast<uint64_t>(address) + size;
+    if (address >= ROM_BASE && end <= static_cast<uint64_t>(ROM_BASE) + ROM_SIZE)
     {
-        _stopReason = StopReason::fault;
-        _error = message;
+        std::fill_n(_rom.begin() + (address - ROM_BASE), size, uint8_t{0});
+        return true;
+    }
+    if (address >= RAM_BASE && end <= static_cast<uint64_t>(RAM_BASE) + _ram.size())
+    {
+        std::fill_n(_ram.begin() + (address - RAM_BASE), size, uint8_t{0});
+        return true;
+    }
+
+    return fail("Zero-fill range is outside ROM and RAM at " + hexValue(address));
+}
+
+void Machine::setUartOutput(std::function<void(uint8_t)> output)
+{
+    _uartOutput = std::move(output);
+}
+
+uint32_t Machine::programCounter() const
+{
+    return _pc;
+}
+
+void Machine::setProgramCounter(const uint32_t value)
+{
+    _pc = value;
+    _stopReason = StopReason::none;
+    _error.clear();
+}
+
+uint32_t Machine::registerValue(const std::size_t index) const
+{
+    return index < _registers.size() ? _registers[index] : 0;
+}
+
+void Machine::setRegister(const std::size_t index, const uint32_t value)
+{
+    if (index > 0 && index < _registers.size())
+    {
+        _registers[index] = value;
+    }
+}
+
+uint32_t Machine::debugRead32(const uint32_t address) const
+{
+    uint32_t value = 0;
+    return readMapped(address, 4, value) ? value : 0;
+}
+
+const Statistics& Machine::statistics() const
+{
+    return _statistics;
+}
+
+StopReason Machine::stopReason() const
+{
+    return _stopReason;
+}
+
+const std::string& Machine::error() const
+{
+    return _error;
+}
+
+bool Machine::mExtensionEnabled() const
+{
+    return _enableMExtension;
+}
+
+bool Machine::readMapped(const uint32_t address, const unsigned width, uint32_t& value) const
+{
+    const uint64_t end = static_cast<uint64_t>(address) + width;
+    const uint8_t* source;
+    if (address >= ROM_BASE && end <= static_cast<uint64_t>(ROM_BASE) + ROM_SIZE)
+    {
+        source = _rom.data() + (address - ROM_BASE);
+    }
+    else if (address >= RAM_BASE && end <= static_cast<uint64_t>(RAM_BASE) + _ram.size())
+    {
+        source = _ram.data() + (address - RAM_BASE);
+    }
+    else
+    {
         return false;
     }
 
-    bool Machine::executeMExtension( const uint32_t instruction, const uint32_t rd, const uint32_t rs1, const uint32_t rs2 )
+    value = 0;
+    for (unsigned i = 0; i < width; ++i)
     {
-        if ( !_enableMExtension ) {
-            return fail( "RV32M instruction encountered while the M extension is disabled" );
-        }
-
-        const uint32_t operation = ( instruction >> 12U ) & 0x7U;
-        const uint32_t lhs = _registers[rs1];
-        const uint32_t rhs = _registers[rs2];
-        uint32_t result = 0;
-
-        switch ( operation ) {
-        case 0: // MUL
-            result = lhs * rhs;
-            break;
-        case 1: { // MULH
-            const int64_t product = static_cast<int64_t>( static_cast<int32_t>( lhs ) ) * static_cast<int64_t>( static_cast<int32_t>( rhs ) );
-            result = static_cast<uint32_t>( static_cast<uint64_t>( product ) >> 32U );
-            break;
-        }
-        case 2: { // MULHSU
-            const int64_t product = static_cast<int64_t>( static_cast<int32_t>( lhs ) ) * static_cast<int64_t>( rhs );
-            result = static_cast<uint32_t>( static_cast<uint64_t>( product ) >> 32U );
-            break;
-        }
-        case 3: { // MULHU
-            const uint64_t product = static_cast<uint64_t>( lhs ) * rhs;
-            result = static_cast<uint32_t>( product >> 32U );
-            break;
-        }
-        case 4: // DIV
-            if ( rhs == 0U ) {
-                result = std::numeric_limits<uint32_t>::max();
-            }
-            else if ( lhs == 0x80000000U && rhs == 0xffffffffU ) {
-                result = lhs;
-            }
-            else {
-                result = static_cast<uint32_t>( static_cast<int32_t>( lhs ) / static_cast<int32_t>( rhs ) );
-            }
-            break;
-        case 5: // DIVU
-            result = rhs == 0U ? std::numeric_limits<uint32_t>::max() : lhs / rhs;
-            break;
-        case 6: // REM
-            if ( rhs == 0U ) {
-                result = lhs;
-            }
-            else if ( lhs == 0x80000000U && rhs == 0xffffffffU ) {
-                result = 0;
-            }
-            else {
-                result = static_cast<uint32_t>( static_cast<int32_t>( lhs ) % static_cast<int32_t>( rhs ) );
-            }
-            break;
-        case 7: // REMU
-            result = rhs == 0U ? lhs : lhs % rhs;
-            break;
-        default:
-            return fail( "Unknown RV32M instruction" );
-        }
-
-        return writeRegister( rd, result );
+        value |= static_cast<uint32_t>(source[i]) << (i * 8U);
     }
-
-    bool Machine::step()
-    {
-        if ( _stopReason != StopReason::none ) {
-            return false;
-        }
-        if ( ( _pc & 3U ) != 0U ) {
-            return fail( "Misaligned instruction address " + hexValue( _pc ) );
-        }
-
-        uint32_t instruction = 0;
-        if ( !readMemory( _pc, 4, instruction, true ) ) {
-            return false;
-        }
-
-        const uint32_t instructionPc = _pc;
-        const uint32_t opcode = instruction & 0x7fU;
-        const uint32_t rd = ( instruction >> 7U ) & 0x1fU;
-        const uint32_t funct3 = ( instruction >> 12U ) & 0x7U;
-        const uint32_t rs1 = ( instruction >> 15U ) & 0x1fU;
-        const uint32_t rs2 = ( instruction >> 20U ) & 0x1fU;
-        const uint32_t funct7 = instruction >> 25U;
-        _pc += 4U;
-
-        bool succeeded = true;
-        switch ( opcode ) {
-        case 0x37: // LUI
-            writeRegister( rd, instruction & 0xfffff000U );
-            break;
-        case 0x17: // AUIPC
-            writeRegister( rd, instructionPc + ( instruction & 0xfffff000U ) );
-            break;
-        case 0x6f: { // JAL
-            uint32_t immediate = ( ( instruction >> 31U ) & 0x1U ) << 20U;
-            immediate |= ( ( instruction >> 12U ) & 0xffU ) << 12U;
-            immediate |= ( ( instruction >> 20U ) & 0x1U ) << 11U;
-            immediate |= ( ( instruction >> 21U ) & 0x3ffU ) << 1U;
-            const uint32_t destination = instructionPc + static_cast<uint32_t>( signExtend( immediate, 21 ) );
-            if ( ( destination & 3U ) != 0U ) {
-                succeeded = fail( "Misaligned JAL destination " + hexValue( destination ) );
-                break;
-            }
-            writeRegister( rd, _pc );
-            _pc = destination;
-            break;
-        }
-        case 0x67: { // JALR
-            if ( funct3 != 0U ) {
-                succeeded = fail( "Invalid JALR funct3" );
-                break;
-            }
-            const int32_t immediate = signExtend( instruction >> 20U, 12 );
-            const uint32_t destination = ( _registers[rs1] + static_cast<uint32_t>( immediate ) ) & ~uint32_t{ 1 };
-            if ( ( destination & 3U ) != 0U ) {
-                succeeded = fail( "Misaligned JALR destination " + hexValue( destination ) );
-                break;
-            }
-            writeRegister( rd, _pc );
-            _pc = destination;
-            break;
-        }
-        case 0x63: { // BRANCH
-            uint32_t immediate = ( ( instruction >> 31U ) & 0x1U ) << 12U;
-            immediate |= ( ( instruction >> 7U ) & 0x1U ) << 11U;
-            immediate |= ( ( instruction >> 25U ) & 0x3fU ) << 5U;
-            immediate |= ( ( instruction >> 8U ) & 0xfU ) << 1U;
-            bool takeBranch = false;
-            switch ( funct3 ) {
-            case 0:
-                takeBranch = _registers[rs1] == _registers[rs2];
-                break;
-            case 1:
-                takeBranch = _registers[rs1] != _registers[rs2];
-                break;
-            case 4:
-                takeBranch = static_cast<int32_t>( _registers[rs1] ) < static_cast<int32_t>( _registers[rs2] );
-                break;
-            case 5:
-                takeBranch = static_cast<int32_t>( _registers[rs1] ) >= static_cast<int32_t>( _registers[rs2] );
-                break;
-            case 6:
-                takeBranch = _registers[rs1] < _registers[rs2];
-                break;
-            case 7:
-                takeBranch = _registers[rs1] >= _registers[rs2];
-                break;
-            default:
-                succeeded = fail( "Invalid branch funct3" );
-                break;
-            }
-            if ( succeeded && takeBranch ) {
-                const uint32_t destination = instructionPc + static_cast<uint32_t>( signExtend( immediate, 13 ) );
-                if ( ( destination & 3U ) != 0U ) {
-                    succeeded = fail( "Misaligned branch destination " + hexValue( destination ) );
-                }
-                else {
-                    _pc = destination;
-                }
-            }
-            break;
-        }
-        case 0x03: { // LOAD
-            const uint32_t address = _registers[rs1] + static_cast<uint32_t>( signExtend( instruction >> 20U, 12 ) );
-            uint32_t value = 0;
-            unsigned width = 0;
-            switch ( funct3 ) {
-            case 0:
-            case 4:
-                width = 1;
-                break;
-            case 1:
-            case 5:
-                width = 2;
-                break;
-            case 2:
-                width = 4;
-                break;
-            default:
-                succeeded = fail( "Invalid load funct3" );
-                break;
-            }
-            if ( succeeded && readMemory( address, width, value, false ) ) {
-                if ( funct3 == 0U ) {
-                    value = static_cast<uint32_t>( signExtend( value, 8 ) );
-                }
-                else if ( funct3 == 1U ) {
-                    value = static_cast<uint32_t>( signExtend( value, 16 ) );
-                }
-                writeRegister( rd, value );
-            }
-            else if ( succeeded ) {
-                succeeded = false;
-            }
-            break;
-        }
-        case 0x23: { // STORE
-            const uint32_t immediate = ( ( instruction >> 25U ) << 5U ) | ( ( instruction >> 7U ) & 0x1fU );
-            const uint32_t address = _registers[rs1] + static_cast<uint32_t>( signExtend( immediate, 12 ) );
-            unsigned width = 0;
-            if ( funct3 == 0U ) {
-                width = 1;
-            }
-            else if ( funct3 == 1U ) {
-                width = 2;
-            }
-            else if ( funct3 == 2U ) {
-                width = 4;
-            }
-            else {
-                succeeded = fail( "Invalid store funct3" );
-            }
-            if ( succeeded ) {
-                succeeded = writeMemory( address, width, _registers[rs2] );
-            }
-            break;
-        }
-        case 0x13: { // OP-IMM
-            const int32_t immediate = signExtend( instruction >> 20U, 12 );
-            uint32_t result = 0;
-            switch ( funct3 ) {
-            case 0:
-                result = _registers[rs1] + static_cast<uint32_t>( immediate );
-                break;
-            case 2:
-                result = static_cast<int32_t>( _registers[rs1] ) < immediate ? 1U : 0U;
-                break;
-            case 3:
-                result = _registers[rs1] < static_cast<uint32_t>( immediate ) ? 1U : 0U;
-                break;
-            case 4:
-                result = _registers[rs1] ^ static_cast<uint32_t>( immediate );
-                break;
-            case 6:
-                result = _registers[rs1] | static_cast<uint32_t>( immediate );
-                break;
-            case 7:
-                result = _registers[rs1] & static_cast<uint32_t>( immediate );
-                break;
-            case 1:
-                if ( funct7 != 0U ) {
-                    succeeded = fail( "Invalid SLLI encoding" );
-                }
-                else {
-                    result = _registers[rs1] << rs2;
-                }
-                break;
-            case 5:
-                if ( funct7 == 0U ) {
-                    result = _registers[rs1] >> rs2;
-                }
-                else if ( funct7 == 0x20U ) {
-                    result = static_cast<uint32_t>( static_cast<int32_t>( _registers[rs1] ) >> rs2 );
-                }
-                else {
-                    succeeded = fail( "Invalid right-shift immediate encoding" );
-                }
-                break;
-            default:
-                succeeded = fail( "Invalid OP-IMM funct3" );
-                break;
-            }
-            if ( succeeded ) {
-                writeRegister( rd, result );
-            }
-            break;
-        }
-        case 0x33: { // OP or M
-            if ( funct7 == 0x01U ) {
-                succeeded = executeMExtension( instruction, rd, rs1, rs2 );
-                break;
-            }
-
-            uint32_t result = 0;
-            switch ( funct3 ) {
-            case 0:
-                if ( funct7 == 0U ) {
-                    result = _registers[rs1] + _registers[rs2];
-                }
-                else if ( funct7 == 0x20U ) {
-                    result = _registers[rs1] - _registers[rs2];
-                }
-                else {
-                    succeeded = fail( "Invalid ADD/SUB encoding" );
-                }
-                break;
-            case 1:
-                result = _registers[rs1] << ( _registers[rs2] & 31U );
-                succeeded = funct7 == 0U || fail( "Invalid SLL encoding" );
-                break;
-            case 2:
-                result = static_cast<int32_t>( _registers[rs1] ) < static_cast<int32_t>( _registers[rs2] ) ? 1U : 0U;
-                succeeded = funct7 == 0U || fail( "Invalid SLT encoding" );
-                break;
-            case 3:
-                result = _registers[rs1] < _registers[rs2] ? 1U : 0U;
-                succeeded = funct7 == 0U || fail( "Invalid SLTU encoding" );
-                break;
-            case 4:
-                result = _registers[rs1] ^ _registers[rs2];
-                succeeded = funct7 == 0U || fail( "Invalid XOR encoding" );
-                break;
-            case 5:
-                if ( funct7 == 0U ) {
-                    result = _registers[rs1] >> ( _registers[rs2] & 31U );
-                }
-                else if ( funct7 == 0x20U ) {
-                    result = static_cast<uint32_t>( static_cast<int32_t>( _registers[rs1] ) >> ( _registers[rs2] & 31U ) );
-                }
-                else {
-                    succeeded = fail( "Invalid SRL/SRA encoding" );
-                }
-                break;
-            case 6:
-                result = _registers[rs1] | _registers[rs2];
-                succeeded = funct7 == 0U || fail( "Invalid OR encoding" );
-                break;
-            case 7:
-                result = _registers[rs1] & _registers[rs2];
-                succeeded = funct7 == 0U || fail( "Invalid AND encoding" );
-                break;
-            default:
-                succeeded = fail( "Invalid OP funct3" );
-                break;
-            }
-            if ( succeeded ) {
-                writeRegister( rd, result );
-            }
-            break;
-        }
-        case 0x0f: // FENCE
-            if ( funct3 != 0U ) {
-                succeeded = fail( "Unsupported FENCE encoding" );
-            }
-            break;
-        case 0x73: // SYSTEM
-            if ( instruction == 0x00000073U ) {
-                _stopReason = StopReason::ecall;
-                succeeded = false;
-            }
-            else if ( instruction == 0x00100073U ) {
-                _stopReason = StopReason::ebreak;
-                succeeded = false;
-            }
-            else {
-                succeeded = fail( "Unsupported SYSTEM instruction " + hexValue( instruction ) );
-            }
-            break;
-        default:
-            succeeded = fail( "Illegal instruction " + hexValue( instruction ) + " at " + hexValue( instructionPc ) );
-            break;
-        }
-
-        _registers[0] = 0;
-        ++_statistics.instructions;
-        ++_statistics.cycles;
-        return succeeded;
-    }
+    return true;
 }
+
+bool Machine::readMemory(const uint32_t address, const unsigned width, uint32_t& value, const bool instructionFetch)
+{
+    if ((width == 2U && (address & 1U) != 0U) || (width == 4U && (address & 3U) != 0U))
+    {
+        return fail("Misaligned read at " + hexValue(address));
+    }
+
+    if (instructionFetch)
+    {
+        ++_statistics.instructionFetches;
+    }
+    else
+    {
+        ++_statistics.loads;
+    }
+
+    if (readMapped(address, width, value))
+    {
+        return true;
+    }
+
+    if (!instructionFetch && width == 4U && (address == UART_TXDATA || address == UART_STATUS))
+    {
+        ++_statistics.mmioReads;
+        value = address == UART_STATUS ? 1U : 0U;
+        return true;
+    }
+
+    return fail("Read from unmapped address " + hexValue(address));
+}
+
+bool Machine::writeMemory(const uint32_t address, const unsigned width, const uint32_t value)
+{
+    if ((width == 2U && (address & 1U) != 0U) || (width == 4U && (address & 3U) != 0U))
+    {
+        return fail("Misaligned write at " + hexValue(address));
+    }
+
+    ++_statistics.stores;
+    const uint64_t end = static_cast<uint64_t>(address) + width;
+    if (address >= RAM_BASE && end <= static_cast<uint64_t>(RAM_BASE) + _ram.size())
+    {
+        uint8_t* destination = _ram.data() + (address - RAM_BASE);
+        for (unsigned i = 0; i < width; ++i)
+        {
+            destination[i] = static_cast<uint8_t>(value >> (i * 8U));
+        }
+        return true;
+    }
+
+    if (address == UART_TXDATA)
+    {
+        ++_statistics.mmioWrites;
+        if (_uartOutput)
+        {
+            _uartOutput(static_cast<uint8_t>(value));
+        }
+        return true;
+    }
+
+    if (address >= ROM_BASE && end <= static_cast<uint64_t>(ROM_BASE) + ROM_SIZE)
+    {
+        return fail("Write to read-only ROM at " + hexValue(address));
+    }
+
+    return fail("Write to unmapped address " + hexValue(address));
+}
+
+bool Machine::writeRegister(const uint32_t index, const uint32_t value)
+{
+    if (index != 0U)
+    {
+        _registers[index] = value;
+    }
+    return true;
+}
+
+bool Machine::fail(const std::string& message)
+{
+    _stopReason = StopReason::fault;
+    _error = message;
+    return false;
+}
+
+bool Machine::executeMExtension(const uint32_t instruction, const uint32_t rd, const uint32_t rs1, const uint32_t rs2)
+{
+    if (!_enableMExtension)
+    {
+        return fail("RV32M instruction encountered while the M extension is disabled");
+    }
+
+    const uint32_t operation = (instruction >> 12U) & 0x7U;
+    const uint32_t lhs = _registers[rs1];
+    const uint32_t rhs = _registers[rs2];
+    uint32_t result;
+
+    switch (operation)
+    {
+    case 0: // MUL
+        result = lhs * rhs;
+        break;
+    case 1:
+    { // MULH
+        const int64_t product =
+            static_cast<int64_t>(static_cast<int32_t>(lhs)) * static_cast<int64_t>(static_cast<int32_t>(rhs));
+        result = static_cast<uint32_t>(static_cast<uint64_t>(product) >> 32U);
+        break;
+    }
+    case 2:
+    { // MULHSU
+        const int64_t product = static_cast<int64_t>(static_cast<int32_t>(lhs)) * static_cast<int64_t>(rhs);
+        result = static_cast<uint32_t>(static_cast<uint64_t>(product) >> 32U);
+        break;
+    }
+    case 3:
+    { // MULHU
+        const uint64_t product = static_cast<uint64_t>(lhs) * rhs;
+        result = static_cast<uint32_t>(product >> 32U);
+        break;
+    }
+    case 4: // DIV
+        if (rhs == 0U)
+        {
+            result = std::numeric_limits<uint32_t>::max();
+        }
+        else if (lhs == 0x80000000U && rhs == 0xffffffffU)
+        {
+            result = lhs;
+        }
+        else
+        {
+            result = static_cast<uint32_t>(static_cast<int32_t>(lhs) / static_cast<int32_t>(rhs));
+        }
+        break;
+    case 5: // DIVU
+        result = rhs == 0U ? std::numeric_limits<uint32_t>::max() : lhs / rhs;
+        break;
+    case 6: // REM
+        if (rhs == 0U)
+        {
+            result = lhs;
+        }
+        else if (lhs == 0x80000000U && rhs == 0xffffffffU)
+        {
+            result = 0;
+        }
+        else
+        {
+            result = static_cast<uint32_t>(static_cast<int32_t>(lhs) % static_cast<int32_t>(rhs));
+        }
+        break;
+    case 7: // REMU
+        result = rhs == 0U ? lhs : lhs % rhs;
+        break;
+    default:
+        return fail("Unknown RV32M instruction");
+    }
+
+    return writeRegister(rd, result);
+}
+
+bool Machine::step()
+{
+    if (_stopReason != StopReason::none)
+    {
+        return false;
+    }
+    if ((_pc & 3U) != 0U)
+    {
+        return fail("Misaligned instruction address " + hexValue(_pc));
+    }
+
+    uint32_t instruction = 0;
+    if (!readMemory(_pc, 4, instruction, true))
+    {
+        return false;
+    }
+
+    const uint32_t instructionPc = _pc;
+    const uint32_t opcode = instruction & 0x7fU;
+    const uint32_t rd = (instruction >> 7U) & 0x1fU;
+    const uint32_t funct3 = (instruction >> 12U) & 0x7U;
+    const uint32_t rs1 = (instruction >> 15U) & 0x1fU;
+    const uint32_t rs2 = (instruction >> 20U) & 0x1fU;
+    const uint32_t funct7 = instruction >> 25U;
+    _pc += 4U;
+
+    bool succeeded = true;
+    switch (opcode)
+    {
+    case 0x37: // LUI
+        writeRegister(rd, instruction & 0xfffff000U);
+        break;
+    case 0x17: // AUIPC
+        writeRegister(rd, instructionPc + (instruction & 0xfffff000U));
+        break;
+    case 0x6f:
+    { // JAL
+        uint32_t immediate = ((instruction >> 31U) & 0x1U) << 20U;
+        immediate |= ((instruction >> 12U) & 0xffU) << 12U;
+        immediate |= ((instruction >> 20U) & 0x1U) << 11U;
+        immediate |= ((instruction >> 21U) & 0x3ffU) << 1U;
+        const uint32_t destination = instructionPc + static_cast<uint32_t>(signExtend(immediate, 21));
+        if ((destination & 3U) != 0U)
+        {
+            succeeded = fail("Misaligned JAL destination " + hexValue(destination));
+            break;
+        }
+        writeRegister(rd, _pc);
+        _pc = destination;
+        break;
+    }
+    case 0x67:
+    { // JALR
+        if (funct3 != 0U)
+        {
+            succeeded = fail("Invalid JALR funct3");
+            break;
+        }
+        const int32_t immediate = signExtend(instruction >> 20U, 12);
+        const uint32_t destination = (_registers[rs1] + static_cast<uint32_t>(immediate)) & ~uint32_t{1};
+        if ((destination & 3U) != 0U)
+        {
+            succeeded = fail("Misaligned JALR destination " + hexValue(destination));
+            break;
+        }
+        writeRegister(rd, _pc);
+        _pc = destination;
+        break;
+    }
+    case 0x63:
+    { // BRANCH
+        uint32_t immediate = ((instruction >> 31U) & 0x1U) << 12U;
+        immediate |= ((instruction >> 7U) & 0x1U) << 11U;
+        immediate |= ((instruction >> 25U) & 0x3fU) << 5U;
+        immediate |= ((instruction >> 8U) & 0xfU) << 1U;
+        bool takeBranch = false;
+        switch (funct3)
+        {
+        case 0:
+            takeBranch = _registers[rs1] == _registers[rs2];
+            break;
+        case 1:
+            takeBranch = _registers[rs1] != _registers[rs2];
+            break;
+        case 4:
+            takeBranch = static_cast<int32_t>(_registers[rs1]) < static_cast<int32_t>(_registers[rs2]);
+            break;
+        case 5:
+            takeBranch = static_cast<int32_t>(_registers[rs1]) >= static_cast<int32_t>(_registers[rs2]);
+            break;
+        case 6:
+            takeBranch = _registers[rs1] < _registers[rs2];
+            break;
+        case 7:
+            takeBranch = _registers[rs1] >= _registers[rs2];
+            break;
+        default:
+            succeeded = fail("Invalid branch funct3");
+            break;
+        }
+        if (succeeded && takeBranch)
+        {
+            const uint32_t destination = instructionPc + static_cast<uint32_t>(signExtend(immediate, 13));
+            if ((destination & 3U) != 0U)
+            {
+                succeeded = fail("Misaligned branch destination " + hexValue(destination));
+            }
+            else
+            {
+                _pc = destination;
+            }
+        }
+        break;
+    }
+    case 0x03:
+    { // LOAD
+        const uint32_t address = _registers[rs1] + static_cast<uint32_t>(signExtend(instruction >> 20U, 12));
+        uint32_t value = 0;
+        unsigned width = 0;
+        switch (funct3)
+        {
+        case 0:
+        case 4:
+            width = 1;
+            break;
+        case 1:
+        case 5:
+            width = 2;
+            break;
+        case 2:
+            width = 4;
+            break;
+        default:
+            succeeded = fail("Invalid load funct3");
+            break;
+        }
+        if (succeeded && readMemory(address, width, value, false))
+        {
+            if (funct3 == 0U)
+            {
+                value = static_cast<uint32_t>(signExtend(value, 8));
+            }
+            else if (funct3 == 1U)
+            {
+                value = static_cast<uint32_t>(signExtend(value, 16));
+            }
+            writeRegister(rd, value);
+        }
+        else if (succeeded)
+        {
+            succeeded = false;
+        }
+        break;
+    }
+    case 0x23:
+    { // STORE
+        const uint32_t immediate = ((instruction >> 25U) << 5U) | ((instruction >> 7U) & 0x1fU);
+        const uint32_t address = _registers[rs1] + static_cast<uint32_t>(signExtend(immediate, 12));
+        unsigned width = 0;
+        if (funct3 == 0U)
+        {
+            width = 1;
+        }
+        else if (funct3 == 1U)
+        {
+            width = 2;
+        }
+        else if (funct3 == 2U)
+        {
+            width = 4;
+        }
+        else
+        {
+            succeeded = fail("Invalid store funct3");
+        }
+        if (succeeded)
+        {
+            succeeded = writeMemory(address, width, _registers[rs2]);
+        }
+        break;
+    }
+    case 0x13:
+    { // OP-IMM
+        const int32_t immediate = signExtend(instruction >> 20U, 12);
+        uint32_t result = 0;
+        switch (funct3)
+        {
+        case 0:
+            result = _registers[rs1] + static_cast<uint32_t>(immediate);
+            break;
+        case 2:
+            result = static_cast<int32_t>(_registers[rs1]) < immediate ? 1U : 0U;
+            break;
+        case 3:
+            result = _registers[rs1] < static_cast<uint32_t>(immediate) ? 1U : 0U;
+            break;
+        case 4:
+            result = _registers[rs1] ^ static_cast<uint32_t>(immediate);
+            break;
+        case 6:
+            result = _registers[rs1] | static_cast<uint32_t>(immediate);
+            break;
+        case 7:
+            result = _registers[rs1] & static_cast<uint32_t>(immediate);
+            break;
+        case 1:
+            if (funct7 != 0U)
+            {
+                succeeded = fail("Invalid SLLI encoding");
+            }
+            else
+            {
+                result = _registers[rs1] << rs2;
+            }
+            break;
+        case 5:
+            if (funct7 == 0U)
+            {
+                result = _registers[rs1] >> rs2;
+            }
+            else if (funct7 == 0x20U)
+            {
+                result = static_cast<uint32_t>(static_cast<int32_t>(_registers[rs1]) >> rs2);
+            }
+            else
+            {
+                succeeded = fail("Invalid right-shift immediate encoding");
+            }
+            break;
+        default:
+            succeeded = fail("Invalid OP-IMM funct3");
+            break;
+        }
+        if (succeeded)
+        {
+            writeRegister(rd, result);
+        }
+        break;
+    }
+    case 0x33:
+    { // OP or M
+        if (funct7 == 0x01U)
+        {
+            succeeded = executeMExtension(instruction, rd, rs1, rs2);
+            break;
+        }
+
+        uint32_t result = 0;
+        switch (funct3)
+        {
+        case 0:
+            if (funct7 == 0U)
+            {
+                result = _registers[rs1] + _registers[rs2];
+            }
+            else if (funct7 == 0x20U)
+            {
+                result = _registers[rs1] - _registers[rs2];
+            }
+            else
+            {
+                succeeded = fail("Invalid ADD/SUB encoding");
+            }
+            break;
+        case 1:
+            result = _registers[rs1] << (_registers[rs2] & 31U);
+            succeeded = funct7 == 0U || fail("Invalid SLL encoding");
+            break;
+        case 2:
+            result = static_cast<int32_t>(_registers[rs1]) < static_cast<int32_t>(_registers[rs2]) ? 1U : 0U;
+            succeeded = funct7 == 0U || fail("Invalid SLT encoding");
+            break;
+        case 3:
+            result = _registers[rs1] < _registers[rs2] ? 1U : 0U;
+            succeeded = funct7 == 0U || fail("Invalid SLTU encoding");
+            break;
+        case 4:
+            result = _registers[rs1] ^ _registers[rs2];
+            succeeded = funct7 == 0U || fail("Invalid XOR encoding");
+            break;
+        case 5:
+            if (funct7 == 0U)
+            {
+                result = _registers[rs1] >> (_registers[rs2] & 31U);
+            }
+            else if (funct7 == 0x20U)
+            {
+                result = static_cast<uint32_t>(static_cast<int32_t>(_registers[rs1]) >> (_registers[rs2] & 31U));
+            }
+            else
+            {
+                succeeded = fail("Invalid SRL/SRA encoding");
+            }
+            break;
+        case 6:
+            result = _registers[rs1] | _registers[rs2];
+            succeeded = funct7 == 0U || fail("Invalid OR encoding");
+            break;
+        case 7:
+            result = _registers[rs1] & _registers[rs2];
+            succeeded = funct7 == 0U || fail("Invalid AND encoding");
+            break;
+        default:
+            succeeded = fail("Invalid OP funct3");
+            break;
+        }
+        if (succeeded)
+        {
+            writeRegister(rd, result);
+        }
+        break;
+    }
+    case 0x0f: // FENCE
+        if (funct3 != 0U)
+        {
+            succeeded = fail("Unsupported FENCE encoding");
+        }
+        break;
+    case 0x73: // SYSTEM
+        if (instruction == 0x00000073U)
+        {
+            _stopReason = StopReason::ecall;
+            succeeded = false;
+        }
+        else if (instruction == 0x00100073U)
+        {
+            _stopReason = StopReason::ebreak;
+            succeeded = false;
+        }
+        else
+        {
+            succeeded = fail("Unsupported SYSTEM instruction " + hexValue(instruction));
+        }
+        break;
+    default:
+        succeeded = fail("Illegal instruction " + hexValue(instruction) + " at " + hexValue(instructionPc));
+        break;
+    }
+
+    _registers[0] = 0;
+    ++_statistics.instructions;
+    ++_statistics.cycles;
+    return succeeded;
+}
+} // namespace riscv32

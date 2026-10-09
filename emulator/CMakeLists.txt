@@ -71,3 +71,27 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
     riscv32_enable_warnings(riscv32-tests)
     add_test(NAME riscv32-tests COMMAND riscv32-tests)
 endif()
+
+find_program(CLANG_FORMAT_EXECUTABLE NAMES clang-format)
+if(CLANG_FORMAT_EXECUTABLE)
+    set(RISCV32_FORMAT_FILES
+        include/riscv32/elf_loader.h
+        include/riscv32/machine.h
+        src/elf_loader.cpp
+        src/machine.cpp
+        src/main.cpp
+        tests/test_main.cpp
+        guest/main.c
+    )
+
+    add_custom_target(riscv32-format
+        COMMAND ${CLANG_FORMAT_EXECUTABLE} --style=file -i ${RISCV32_FORMAT_FILES}
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+        VERBATIM
+    )
+    add_custom_target(riscv32-format-check
+        COMMAND ${CLANG_FORMAT_EXECUTABLE} --style=file --dry-run --Werror ${RISCV32_FORMAT_FILES}
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+        VERBATIM
+    )
+endif()

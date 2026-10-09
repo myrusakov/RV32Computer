@@ -9,74 +9,74 @@
 
 namespace riscv32
 {
-    constexpr uint32_t ROM_BASE = 0x00000000U;
-    constexpr uint32_t ROM_SIZE = 64U * 1024U;
-    constexpr uint32_t UART_BASE = 0x10000000U;
-    constexpr uint32_t UART_TXDATA = UART_BASE;
-    constexpr uint32_t UART_STATUS = UART_BASE + 4U;
-    constexpr uint32_t RAM_BASE = 0x80000000U;
-    constexpr std::size_t DEFAULT_RAM_SIZE = 128U * 1024U * 1024U;
+constexpr uint32_t ROM_BASE = 0x00000000U;
+constexpr uint32_t ROM_SIZE = 64U * 1024U;
+constexpr uint32_t UART_BASE = 0x10000000U;
+constexpr uint32_t UART_TXDATA = UART_BASE;
+constexpr uint32_t UART_STATUS = UART_BASE + 4U;
+constexpr uint32_t RAM_BASE = 0x80000000U;
+constexpr std::size_t DEFAULT_RAM_SIZE = 128U * 1024U * 1024U;
 
-    enum class StopReason
-    {
-        none,
-        ecall,
-        ebreak,
-        fault
-    };
+enum class StopReason
+{
+    none,
+    ecall,
+    ebreak,
+    fault
+};
 
-    struct Statistics
-    {
-        uint64_t cycles = 0;
-        uint64_t instructions = 0;
-        uint64_t instructionFetches = 0;
-        uint64_t loads = 0;
-        uint64_t stores = 0;
-        uint64_t mmioReads = 0;
-        uint64_t mmioWrites = 0;
-    };
+struct Statistics
+{
+    uint64_t cycles = 0;
+    uint64_t instructions = 0;
+    uint64_t instructionFetches = 0;
+    uint64_t loads = 0;
+    uint64_t stores = 0;
+    uint64_t mmioReads = 0;
+    uint64_t mmioWrites = 0;
+};
 
-    class Machine
-    {
-    public:
-        explicit Machine( std::size_t ramSize = DEFAULT_RAM_SIZE, bool enableMExtension = false );
+class Machine
+{
+  public:
+    explicit Machine(std::size_t ramSize = DEFAULT_RAM_SIZE, bool enableMExtension = false);
 
-        void reset( uint32_t entryPoint = ROM_BASE );
-        bool step();
+    void reset(uint32_t entryPoint = ROM_BASE);
+    bool step();
 
-        bool loadImage( uint32_t address, const uint8_t * data, std::size_t size );
-        bool loadImage( uint32_t address, const std::vector<uint8_t> & data );
-        bool zeroImage( uint32_t address, std::size_t size );
+    bool loadImage(uint32_t address, const uint8_t* data, std::size_t size);
+    bool loadImage(uint32_t address, const std::vector<uint8_t>& data);
+    bool zeroImage(uint32_t address, std::size_t size);
 
-        void setUartOutput( std::function<void( uint8_t )> output );
+    void setUartOutput(std::function<void(uint8_t)> output);
 
-        uint32_t programCounter() const;
-        void setProgramCounter( uint32_t value );
-        uint32_t registerValue( std::size_t index ) const;
-        void setRegister( std::size_t index, uint32_t value );
-        uint32_t debugRead32( uint32_t address ) const;
+    uint32_t programCounter() const;
+    void setProgramCounter(uint32_t value);
+    uint32_t registerValue(std::size_t index) const;
+    void setRegister(std::size_t index, uint32_t value);
+    uint32_t debugRead32(uint32_t address) const;
 
-        const Statistics & statistics() const;
-        StopReason stopReason() const;
-        const std::string & error() const;
-        bool mExtensionEnabled() const;
+    const Statistics& statistics() const;
+    StopReason stopReason() const;
+    const std::string& error() const;
+    bool mExtensionEnabled() const;
 
-    private:
-        bool readMemory( uint32_t address, unsigned width, uint32_t & value, bool instructionFetch );
-        bool writeMemory( uint32_t address, unsigned width, uint32_t value );
-        bool readMapped( uint32_t address, unsigned width, uint32_t & value ) const;
-        bool writeRegister( uint32_t index, uint32_t value );
-        bool fail( const std::string & message );
-        bool executeMExtension( uint32_t instruction, uint32_t rd, uint32_t rs1, uint32_t rs2 );
+  private:
+    bool readMemory(uint32_t address, unsigned width, uint32_t& value, bool instructionFetch);
+    bool writeMemory(uint32_t address, unsigned width, uint32_t value);
+    bool readMapped(uint32_t address, unsigned width, uint32_t& value) const;
+    bool writeRegister(uint32_t index, uint32_t value);
+    bool fail(const std::string& message);
+    bool executeMExtension(uint32_t instruction, uint32_t rd, uint32_t rs1, uint32_t rs2);
 
-        std::array<uint32_t, 32> _registers{};
-        uint32_t _pc = ROM_BASE;
-        std::array<uint8_t, ROM_SIZE> _rom{};
-        std::vector<uint8_t> _ram;
-        std::function<void( uint8_t )> _uartOutput;
-        Statistics _statistics;
-        StopReason _stopReason = StopReason::none;
-        std::string _error;
-        bool _enableMExtension = false;
-    };
-}
+    std::array<uint32_t, 32> _registers{};
+    uint32_t _pc = ROM_BASE;
+    std::array<uint8_t, ROM_SIZE> _rom{};
+    std::vector<uint8_t> _ram;
+    std::function<void(uint8_t)> _uartOutput;
+    Statistics _statistics;
+    StopReason _stopReason = StopReason::none;
+    std::string _error;
+    bool _enableMExtension = false;
+};
+} // namespace riscv32

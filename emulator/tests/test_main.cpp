@@ -1,305 +1,323 @@
+#include "riscv32/elf_loader.h"
+#include "riscv32/machine.h"
+
 #include <cstdint>
 #include <functional>
 #include <iostream>
 #include <string>
 #include <vector>
 
-#include "riscv32/elf_loader.h"
-#include "riscv32/machine.h"
-
 namespace
 {
-    int failures = 0;
+int failures = 0;
 
-#define CHECK( expression )                                                                                                                                              \
-    do {                                                                                                                                                                 \
-        if ( !( expression ) ) {                                                                                                                                         \
-            std::cerr << __FILE__ << ':' << __LINE__ << ": check failed: " #expression << '\n';                                                                          \
-            ++failures;                                                                                                                                                  \
-        }                                                                                                                                                                \
-    } while ( false )
+#define CHECK(expression)                                                                                              \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        if (!(expression))                                                                                             \
+        {                                                                                                              \
+            std::cerr << __FILE__ << ':' << __LINE__ << ": check failed: " #expression << '\n';                        \
+            ++failures;                                                                                                \
+        }                                                                                                              \
+    } while (false)
 
-    void append32( std::vector<uint8_t> & bytes, const uint32_t value )
+void append32(std::vector<uint8_t>& bytes, const uint32_t value)
+{
+    bytes.push_back(static_cast<uint8_t>(value));
+    bytes.push_back(static_cast<uint8_t>(value >> 8U));
+    bytes.push_back(static_cast<uint8_t>(value >> 16U));
+    bytes.push_back(static_cast<uint8_t>(value >> 24U));
+}
+
+void put16(std::vector<uint8_t>& bytes, const std::size_t offset, const uint16_t value)
+{
+    bytes[offset] = static_cast<uint8_t>(value);
+    bytes[offset + 1U] = static_cast<uint8_t>(value >> 8U);
+}
+
+void put32(std::vector<uint8_t>& bytes, const std::size_t offset, const uint32_t value)
+{
+    bytes[offset] = static_cast<uint8_t>(value);
+    bytes[offset + 1U] = static_cast<uint8_t>(value >> 8U);
+    bytes[offset + 2U] = static_cast<uint8_t>(value >> 16U);
+    bytes[offset + 3U] = static_cast<uint8_t>(value >> 24U);
+}
+
+std::vector<uint8_t> words(const std::initializer_list<uint32_t> instructions)
+{
+    std::vector<uint8_t> bytes;
+    for (const uint32_t instruction : instructions)
     {
-        bytes.push_back( static_cast<uint8_t>( value ) );
-        bytes.push_back( static_cast<uint8_t>( value >> 8U ) );
-        bytes.push_back( static_cast<uint8_t>( value >> 16U ) );
-        bytes.push_back( static_cast<uint8_t>( value >> 24U ) );
+        append32(bytes, instruction);
     }
+    return bytes;
+}
 
-    void put16( std::vector<uint8_t> & bytes, const std::size_t offset, const uint16_t value )
+uint32_t encodeI(const int32_t immediate, const uint32_t rs1, const uint32_t funct3, const uint32_t rd,
+                 const uint32_t opcode = 0x13U)
+{
+    return (static_cast<uint32_t>(immediate) & 0xfffU) << 20U | rs1 << 15U | funct3 << 12U | rd << 7U | opcode;
+}
+
+uint32_t encodeR(const uint32_t funct7, const uint32_t rs2, const uint32_t rs1, const uint32_t funct3,
+                 const uint32_t rd)
+{
+    return funct7 << 25U | rs2 << 20U | rs1 << 15U | funct3 << 12U | rd << 7U | 0x33U;
+}
+
+uint32_t encodeS(const int32_t immediate, const uint32_t rs2, const uint32_t rs1, const uint32_t funct3)
+{
+    const uint32_t imm = static_cast<uint32_t>(immediate) & 0xfffU;
+    return (imm >> 5U) << 25U | rs2 << 20U | rs1 << 15U | funct3 << 12U | (imm & 0x1fU) << 7U | 0x23U;
+}
+
+uint32_t encodeB(const int32_t immediate, const uint32_t rs2, const uint32_t rs1, const uint32_t funct3)
+{
+    const uint32_t imm = static_cast<uint32_t>(immediate) & 0x1fffU;
+    return ((imm >> 12U) & 1U) << 31U | ((imm >> 5U) & 0x3fU) << 25U | rs2 << 20U | rs1 << 15U | funct3 << 12U |
+           ((imm >> 1U) & 0xfU) << 8U | ((imm >> 11U) & 1U) << 7U | 0x63U;
+}
+
+void loadAndReset(riscv32::Machine& machine, const std::vector<uint8_t>& code)
+{
+    CHECK(machine.loadImage(0, code));
+    machine.reset(0);
+}
+
+void testUpperAndImmediateInstructions()
+{
+    riscv32::Machine machine(4096);
+    loadAndReset(machine,
+                 words({0x123451b7U, // lui x3, 0x12345
+                        0x00001217U, // auipc x4, 1
+                        encodeI(-1, 0, 0, 5), encodeI(-2, 5, 2, 6), encodeI(-1, 5, 3, 7), encodeI(0x55, 5, 4, 8),
+                        encodeI(0x55, 0, 6, 9), encodeI(0x0f, 8, 7, 10), encodeI(4, 9, 1, 11), encodeI(1, 5, 5, 12),
+                        encodeI(0x401, 5, 5, 13)}));
+    for (int i = 0; i < 11; ++i)
     {
-        bytes[offset] = static_cast<uint8_t>( value );
-        bytes[offset + 1U] = static_cast<uint8_t>( value >> 8U );
+        CHECK(machine.step());
     }
+    CHECK(machine.registerValue(3) == 0x12345000U);
+    CHECK(machine.registerValue(4) == 0x00001004U);
+    CHECK(machine.registerValue(5) == 0xffffffffU);
+    CHECK(machine.registerValue(6) == 0U);
+    CHECK(machine.registerValue(7) == 0U);
+    CHECK(machine.registerValue(8) == 0xffffffaaU);
+    CHECK(machine.registerValue(9) == 0x55U);
+    CHECK(machine.registerValue(10) == 0x0aU);
+    CHECK(machine.registerValue(11) == 0x550U);
+    CHECK(machine.registerValue(12) == 0x7fffffffU);
+    CHECK(machine.registerValue(13) == 0xffffffffU);
+    CHECK(machine.registerValue(0) == 0U);
+}
 
-    void put32( std::vector<uint8_t> & bytes, const std::size_t offset, const uint32_t value )
+void testRegisterInstructions()
+{
+    riscv32::Machine machine(4096);
+    loadAndReset(machine,
+                 words({encodeR(0, 2, 1, 0, 3), encodeR(0x20, 2, 1, 0, 4), encodeR(0, 2, 1, 1, 5),
+                        encodeR(0, 2, 1, 2, 6), encodeR(0, 2, 1, 3, 7), encodeR(0, 2, 1, 4, 8), encodeR(0, 2, 1, 5, 9),
+                        encodeR(0x20, 2, 1, 5, 10), encodeR(0, 2, 1, 6, 11), encodeR(0, 2, 1, 7, 12)}));
+    machine.setRegister(1, 0xfffffff0U);
+    machine.setRegister(2, 4U);
+    for (int i = 0; i < 10; ++i)
     {
-        bytes[offset] = static_cast<uint8_t>( value );
-        bytes[offset + 1U] = static_cast<uint8_t>( value >> 8U );
-        bytes[offset + 2U] = static_cast<uint8_t>( value >> 16U );
-        bytes[offset + 3U] = static_cast<uint8_t>( value >> 24U );
+        CHECK(machine.step());
     }
+    CHECK(machine.registerValue(3) == 0xfffffff4U);
+    CHECK(machine.registerValue(4) == 0xffffffecU);
+    CHECK(machine.registerValue(5) == 0xffffff00U);
+    CHECK(machine.registerValue(6) == 1U);
+    CHECK(machine.registerValue(7) == 0U);
+    CHECK(machine.registerValue(8) == 0xfffffff4U);
+    CHECK(machine.registerValue(9) == 0x0fffffffU);
+    CHECK(machine.registerValue(10) == 0xffffffffU);
+    CHECK(machine.registerValue(11) == 0xfffffff4U);
+    CHECK(machine.registerValue(12) == 0U);
+}
 
-    std::vector<uint8_t> words( const std::initializer_list<uint32_t> instructions )
+void testLoadsStoresAndBranches()
+{
+    riscv32::Machine machine(4096);
+    loadAndReset(machine, words({encodeS(0, 2, 1, 2), encodeI(0, 1, 0, 3, 0x03), encodeI(0, 1, 4, 4, 0x03),
+                                 encodeI(0, 1, 1, 5, 0x03), encodeI(0, 1, 5, 6, 0x03), encodeI(0, 1, 2, 7, 0x03),
+                                 encodeB(8, 2, 2, 0), encodeI(1, 0, 0, 8), encodeI(2, 0, 0, 8)}));
+    machine.setRegister(1, riscv32::RAM_BASE);
+    machine.setRegister(2, 0x8000ff80U);
+    for (int i = 0; i < 7; ++i)
     {
-        std::vector<uint8_t> bytes;
-        for ( const uint32_t instruction : instructions ) {
-            append32( bytes, instruction );
-        }
-        return bytes;
+        CHECK(machine.step());
     }
+    CHECK(machine.programCounter() == 32U);
+    CHECK(machine.step());
+    CHECK(machine.registerValue(3) == 0xffffff80U);
+    CHECK(machine.registerValue(4) == 0x80U);
+    CHECK(machine.registerValue(5) == 0xffffff80U);
+    CHECK(machine.registerValue(6) == 0x0000ff80U);
+    CHECK(machine.registerValue(7) == 0x8000ff80U);
+    CHECK(machine.registerValue(8) == 2U);
+    CHECK(machine.debugRead32(riscv32::RAM_BASE) == 0x8000ff80U);
+    CHECK(machine.statistics().loads == 5U);
+    CHECK(machine.statistics().stores == 1U);
+}
 
-    uint32_t encodeI( const int32_t immediate, const uint32_t rs1, const uint32_t funct3, const uint32_t rd, const uint32_t opcode = 0x13U )
+void testAllBranchConditions()
+{
+    struct BranchCase
     {
-        return ( static_cast<uint32_t>( immediate ) & 0xfffU ) << 20U | rs1 << 15U | funct3 << 12U | rd << 7U | opcode;
-    }
+        uint32_t funct3;
+        uint32_t lhs;
+        uint32_t rhs;
+        uint32_t expectedPc;
+    };
+    const BranchCase cases[] = {
+        {0, 7, 7, 8U},           {0, 7, 8, 4U},           {1, 7, 8, 8U},           {1, 7, 7, 4U},
+        {4, 0xffffffffU, 1, 8U}, {4, 1, 0xffffffffU, 4U}, {5, 1, 0xffffffffU, 8U}, {5, 0xffffffffU, 1, 4U},
+        {6, 1, 2, 8U},           {6, 2, 1, 4U},           {7, 2, 1, 8U},           {7, 1, 2, 4U},
+    };
 
-    uint32_t encodeR( const uint32_t funct7, const uint32_t rs2, const uint32_t rs1, const uint32_t funct3, const uint32_t rd )
+    riscv32::Machine machine(4096);
+    for (const BranchCase& branchCase : cases)
     {
-        return funct7 << 25U | rs2 << 20U | rs1 << 15U | funct3 << 12U | rd << 7U | 0x33U;
-    }
-
-    uint32_t encodeS( const int32_t immediate, const uint32_t rs2, const uint32_t rs1, const uint32_t funct3 )
-    {
-        const uint32_t imm = static_cast<uint32_t>( immediate ) & 0xfffU;
-        return ( imm >> 5U ) << 25U | rs2 << 20U | rs1 << 15U | funct3 << 12U | ( imm & 0x1fU ) << 7U | 0x23U;
-    }
-
-    uint32_t encodeB( const int32_t immediate, const uint32_t rs2, const uint32_t rs1, const uint32_t funct3 )
-    {
-        const uint32_t imm = static_cast<uint32_t>( immediate ) & 0x1fffU;
-        return ( ( imm >> 12U ) & 1U ) << 31U | ( ( imm >> 5U ) & 0x3fU ) << 25U | rs2 << 20U | rs1 << 15U | funct3 << 12U | ( ( imm >> 1U ) & 0xfU ) << 8U
-               | ( ( imm >> 11U ) & 1U ) << 7U | 0x63U;
-    }
-
-    void loadAndReset( riscv32::Machine & machine, const std::vector<uint8_t> & code )
-    {
-        CHECK( machine.loadImage( 0, code ) );
-        machine.reset( 0 );
-    }
-
-    void testUpperAndImmediateInstructions()
-    {
-        riscv32::Machine machine( 4096 );
-        loadAndReset( machine,
-                      words( { 0x123451b7U, // lui x3, 0x12345
-                               0x00001217U, // auipc x4, 1
-                               encodeI( -1, 0, 0, 5 ), encodeI( -2, 5, 2, 6 ), encodeI( -1, 5, 3, 7 ), encodeI( 0x55, 5, 4, 8 ), encodeI( 0x55, 0, 6, 9 ),
-                               encodeI( 0x0f, 8, 7, 10 ), encodeI( 4, 9, 1, 11 ), encodeI( 1, 5, 5, 12 ), encodeI( 0x401, 5, 5, 13 ) } ) );
-        for ( int i = 0; i < 11; ++i ) {
-            CHECK( machine.step() );
-        }
-        CHECK( machine.registerValue( 3 ) == 0x12345000U );
-        CHECK( machine.registerValue( 4 ) == 0x00001004U );
-        CHECK( machine.registerValue( 5 ) == 0xffffffffU );
-        CHECK( machine.registerValue( 6 ) == 0U );
-        CHECK( machine.registerValue( 7 ) == 0U );
-        CHECK( machine.registerValue( 8 ) == 0xffffffaaU );
-        CHECK( machine.registerValue( 9 ) == 0x55U );
-        CHECK( machine.registerValue( 10 ) == 0x0aU );
-        CHECK( machine.registerValue( 11 ) == 0x550U );
-        CHECK( machine.registerValue( 12 ) == 0x7fffffffU );
-        CHECK( machine.registerValue( 13 ) == 0xffffffffU );
-        CHECK( machine.registerValue( 0 ) == 0U );
-    }
-
-    void testRegisterInstructions()
-    {
-        riscv32::Machine machine( 4096 );
-        loadAndReset( machine, words( { encodeR( 0, 2, 1, 0, 3 ), encodeR( 0x20, 2, 1, 0, 4 ), encodeR( 0, 2, 1, 1, 5 ), encodeR( 0, 2, 1, 2, 6 ),
-                                        encodeR( 0, 2, 1, 3, 7 ), encodeR( 0, 2, 1, 4, 8 ), encodeR( 0, 2, 1, 5, 9 ), encodeR( 0x20, 2, 1, 5, 10 ),
-                                        encodeR( 0, 2, 1, 6, 11 ), encodeR( 0, 2, 1, 7, 12 ) } ) );
-        machine.setRegister( 1, 0xfffffff0U );
-        machine.setRegister( 2, 4U );
-        for ( int i = 0; i < 10; ++i ) {
-            CHECK( machine.step() );
-        }
-        CHECK( machine.registerValue( 3 ) == 0xfffffff4U );
-        CHECK( machine.registerValue( 4 ) == 0xffffffecU );
-        CHECK( machine.registerValue( 5 ) == 0xffffff00U );
-        CHECK( machine.registerValue( 6 ) == 1U );
-        CHECK( machine.registerValue( 7 ) == 0U );
-        CHECK( machine.registerValue( 8 ) == 0xfffffff4U );
-        CHECK( machine.registerValue( 9 ) == 0x0fffffffU );
-        CHECK( machine.registerValue( 10 ) == 0xffffffffU );
-        CHECK( machine.registerValue( 11 ) == 0xfffffff4U );
-        CHECK( machine.registerValue( 12 ) == 0U );
-    }
-
-    void testLoadsStoresAndBranches()
-    {
-        riscv32::Machine machine( 4096 );
-        loadAndReset( machine,
-                      words( { encodeS( 0, 2, 1, 2 ), encodeI( 0, 1, 0, 3, 0x03 ), encodeI( 0, 1, 4, 4, 0x03 ), encodeI( 0, 1, 1, 5, 0x03 ), encodeI( 0, 1, 5, 6, 0x03 ),
-                               encodeI( 0, 1, 2, 7, 0x03 ), encodeB( 8, 2, 2, 0 ), encodeI( 1, 0, 0, 8 ), encodeI( 2, 0, 0, 8 ) } ) );
-        machine.setRegister( 1, riscv32::RAM_BASE );
-        machine.setRegister( 2, 0x8000ff80U );
-        for ( int i = 0; i < 7; ++i ) {
-            CHECK( machine.step() );
-        }
-        CHECK( machine.programCounter() == 32U );
-        CHECK( machine.step() );
-        CHECK( machine.registerValue( 3 ) == 0xffffff80U );
-        CHECK( machine.registerValue( 4 ) == 0x80U );
-        CHECK( machine.registerValue( 5 ) == 0xffffff80U );
-        CHECK( machine.registerValue( 6 ) == 0x0000ff80U );
-        CHECK( machine.registerValue( 7 ) == 0x8000ff80U );
-        CHECK( machine.registerValue( 8 ) == 2U );
-        CHECK( machine.debugRead32( riscv32::RAM_BASE ) == 0x8000ff80U );
-        CHECK( machine.statistics().loads == 5U );
-        CHECK( machine.statistics().stores == 1U );
-    }
-
-    void testAllBranchConditions()
-    {
-        struct BranchCase
-        {
-            uint32_t funct3;
-            uint32_t lhs;
-            uint32_t rhs;
-            bool taken;
-        };
-        const BranchCase cases[] = {
-            { 0, 7, 7, true },           { 0, 7, 8, false },           { 1, 7, 8, true }, { 1, 7, 7, false }, { 4, 0xffffffffU, 1, true }, { 4, 1, 0xffffffffU, false },
-            { 5, 1, 0xffffffffU, true }, { 5, 0xffffffffU, 1, false }, { 6, 1, 2, true }, { 6, 2, 1, false }, { 7, 2, 1, true },           { 7, 1, 2, false },
-        };
-
-        riscv32::Machine machine( 4096 );
-        for ( const BranchCase & branchCase : cases ) {
-            loadAndReset( machine, words( { encodeB( 8, 2, 1, branchCase.funct3 ) } ) );
-            machine.setRegister( 1, branchCase.lhs );
-            machine.setRegister( 2, branchCase.rhs );
-            CHECK( machine.step() );
-            CHECK( machine.programCounter() == ( branchCase.taken ? 8U : 4U ) );
-        }
-    }
-
-    void testStoreWidthsAndSystemInstructions()
-    {
-        riscv32::Machine machine( 4096 );
-        loadAndReset( machine, words( { encodeS( 0, 2, 1, 0 ), encodeS( 2, 2, 1, 1 ), 0x0000000fU, 0x00000073U } ) );
-        machine.setRegister( 1, riscv32::RAM_BASE );
-        machine.setRegister( 2, 0xaabbccddU );
-        CHECK( machine.step() );
-        CHECK( machine.step() );
-        CHECK( machine.step() );
-        CHECK( machine.debugRead32( riscv32::RAM_BASE ) == 0xccdd00ddU );
-        CHECK( !machine.step() );
-        CHECK( machine.stopReason() == riscv32::StopReason::ecall );
-    }
-
-    void testJumpsAndStops()
-    {
-        riscv32::Machine machine( 4096 );
-        loadAndReset( machine, words( { 0x008000efU, encodeI( 99, 0, 0, 2 ), encodeI( 16, 0, 0, 3 ), encodeI( 0, 3, 0, 4, 0x67 ), 0x00100073U } ) );
-        CHECK( machine.step() );
-        CHECK( machine.programCounter() == 8U );
-        CHECK( machine.registerValue( 1 ) == 4U );
-        CHECK( machine.step() );
-        CHECK( machine.step() );
-        CHECK( machine.programCounter() == 16U );
-        CHECK( machine.registerValue( 4 ) == 16U );
-        CHECK( !machine.step() );
-        CHECK( machine.stopReason() == riscv32::StopReason::ebreak );
-    }
-
-    void testMExtension()
-    {
-        const uint32_t mul = encodeR( 1, 2, 1, 0, 3 );
-        riscv32::Machine withoutM( 4096, false );
-        loadAndReset( withoutM, words( { mul } ) );
-        CHECK( !withoutM.step() );
-        CHECK( withoutM.stopReason() == riscv32::StopReason::fault );
-
-        riscv32::Machine withM( 4096, true );
-        loadAndReset( withM, words( { mul, encodeR( 1, 2, 1, 1, 4 ), encodeR( 1, 2, 1, 2, 5 ), encodeR( 1, 2, 1, 3, 6 ), encodeR( 1, 2, 1, 4, 7 ),
-                                      encodeR( 1, 2, 1, 5, 8 ), encodeR( 1, 2, 1, 6, 9 ), encodeR( 1, 2, 1, 7, 10 ) } ) );
-        withM.setRegister( 1, static_cast<uint32_t>( -20 ) );
-        withM.setRegister( 2, 6 );
-        for ( int i = 0; i < 8; ++i ) {
-            CHECK( withM.step() );
-        }
-        CHECK( withM.registerValue( 3 ) == static_cast<uint32_t>( -120 ) );
-        CHECK( withM.registerValue( 4 ) == 0xffffffffU );
-        CHECK( withM.registerValue( 5 ) == 0xffffffffU );
-        CHECK( withM.registerValue( 6 ) == 5U );
-        CHECK( withM.registerValue( 7 ) == static_cast<uint32_t>( -3 ) );
-        CHECK( withM.registerValue( 8 ) == 715827879U );
-        CHECK( withM.registerValue( 9 ) == static_cast<uint32_t>( -2 ) );
-        CHECK( withM.registerValue( 10 ) == 2U );
-    }
-
-    std::vector<uint8_t> makeElf( const std::vector<uint8_t> & program, const uint32_t memorySize )
-    {
-        constexpr uint32_t dataOffset = 84;
-        std::vector<uint8_t> elf( dataOffset, 0 );
-        elf[0] = 0x7f;
-        elf[1] = 'E';
-        elf[2] = 'L';
-        elf[3] = 'F';
-        elf[4] = 1;
-        elf[5] = 1;
-        elf[6] = 1;
-        put16( elf, 16, 2 );
-        put16( elf, 18, 243 );
-        put32( elf, 20, 1 );
-        put32( elf, 24, 0 );
-        put32( elf, 28, 52 );
-        put16( elf, 40, 52 );
-        put16( elf, 42, 32 );
-        put16( elf, 44, 1 );
-        put32( elf, 52, 1 );
-        put32( elf, 56, dataOffset );
-        put32( elf, 60, 0 );
-        put32( elf, 68, static_cast<uint32_t>( program.size() ) );
-        put32( elf, 72, memorySize );
-        put32( elf, 76, 5 );
-        put32( elf, 80, 4 );
-        elf.insert( elf.end(), program.begin(), program.end() );
-        return elf;
-    }
-
-    void testElfAndUartIntegration()
-    {
-        const std::vector<uint8_t> program = words( { 0x100002b7U, encodeI( 'O', 0, 0, 6 ), encodeS( 0, 6, 5, 2 ), encodeI( 'K', 0, 0, 6 ), encodeS( 0, 6, 5, 2 ),
-                                                      encodeI( '\n', 0, 0, 6 ), encodeS( 0, 6, 5, 2 ), 0x00100073U } );
-        riscv32::Machine machine( 4096 );
-        std::string output;
-        machine.setUartOutput( [&output]( const uint8_t byte ) { output.push_back( static_cast<char>( byte ) ); } );
-
-        const riscv32::ElfLoadResult result = riscv32::loadElf( makeElf( program, static_cast<uint32_t>( program.size() + 4U ) ), machine );
-        CHECK( result.success );
-        CHECK( result.loadedSegments == 1U );
-        while ( machine.step() ) {
-        }
-        CHECK( machine.stopReason() == riscv32::StopReason::ebreak );
-        CHECK( output == "OK\n" );
-        CHECK( machine.statistics().mmioWrites == 3U );
-        CHECK( machine.debugRead32( static_cast<uint32_t>( program.size() ) ) == 0U );
-    }
-
-    void testFaults()
-    {
-        riscv32::Machine misaligned( 4096 );
-        loadAndReset( misaligned, words( { encodeI( 1, 0, 2, 1, 0x03 ) } ) );
-        CHECK( !misaligned.step() );
-        CHECK( misaligned.stopReason() == riscv32::StopReason::fault );
-        CHECK( misaligned.error().find( "Misaligned" ) != std::string::npos );
-
-        riscv32::Machine readOnly( 4096 );
-        loadAndReset( readOnly, words( { encodeS( 0, 2, 1, 2 ) } ) );
-        readOnly.setRegister( 1, riscv32::ROM_BASE );
-        readOnly.setRegister( 2, 0x12345678U );
-        CHECK( !readOnly.step() );
-        CHECK( readOnly.error().find( "read-only ROM" ) != std::string::npos );
-
-        riscv32::Machine illegal( 4096 );
-        loadAndReset( illegal, words( { 0xffffffffU } ) );
-        CHECK( !illegal.step() );
-        CHECK( illegal.error().find( "Illegal instruction" ) != std::string::npos );
+        loadAndReset(machine, words({encodeB(8, 2, 1, branchCase.funct3)}));
+        machine.setRegister(1, branchCase.lhs);
+        machine.setRegister(2, branchCase.rhs);
+        CHECK(machine.step());
+        CHECK(machine.programCounter() == branchCase.expectedPc);
     }
 }
+
+void testStoreWidthsAndSystemInstructions()
+{
+    riscv32::Machine machine(4096);
+    loadAndReset(machine, words({encodeS(0, 2, 1, 0), encodeS(2, 2, 1, 1), 0x0000000fU, 0x00000073U}));
+    machine.setRegister(1, riscv32::RAM_BASE);
+    machine.setRegister(2, 0xaabbccddU);
+    CHECK(machine.step());
+    CHECK(machine.step());
+    CHECK(machine.step());
+    CHECK(machine.debugRead32(riscv32::RAM_BASE) == 0xccdd00ddU);
+    CHECK(!machine.step());
+    CHECK(machine.stopReason() == riscv32::StopReason::ecall);
+}
+
+void testJumpsAndStops()
+{
+    riscv32::Machine machine(4096);
+    loadAndReset(machine, words({0x008000efU, encodeI(99, 0, 0, 2), encodeI(16, 0, 0, 3), encodeI(0, 3, 0, 4, 0x67),
+                                 0x00100073U}));
+    CHECK(machine.step());
+    CHECK(machine.programCounter() == 8U);
+    CHECK(machine.registerValue(1) == 4U);
+    CHECK(machine.step());
+    CHECK(machine.step());
+    CHECK(machine.programCounter() == 16U);
+    CHECK(machine.registerValue(4) == 16U);
+    CHECK(!machine.step());
+    CHECK(machine.stopReason() == riscv32::StopReason::ebreak);
+}
+
+void testMExtension()
+{
+    const uint32_t mul = encodeR(1, 2, 1, 0, 3);
+    riscv32::Machine withoutM(4096, false);
+    loadAndReset(withoutM, words({mul}));
+    CHECK(!withoutM.step());
+    CHECK(withoutM.stopReason() == riscv32::StopReason::fault);
+
+    riscv32::Machine withM(4096, true);
+    loadAndReset(withM, words({mul, encodeR(1, 2, 1, 1, 4), encodeR(1, 2, 1, 2, 5), encodeR(1, 2, 1, 3, 6),
+                               encodeR(1, 2, 1, 4, 7), encodeR(1, 2, 1, 5, 8), encodeR(1, 2, 1, 6, 9),
+                               encodeR(1, 2, 1, 7, 10)}));
+    withM.setRegister(1, static_cast<uint32_t>(-20));
+    withM.setRegister(2, 6);
+    for (int i = 0; i < 8; ++i)
+    {
+        CHECK(withM.step());
+    }
+    CHECK(withM.registerValue(3) == static_cast<uint32_t>(-120));
+    CHECK(withM.registerValue(4) == 0xffffffffU);
+    CHECK(withM.registerValue(5) == 0xffffffffU);
+    CHECK(withM.registerValue(6) == 5U);
+    CHECK(withM.registerValue(7) == static_cast<uint32_t>(-3));
+    CHECK(withM.registerValue(8) == 715827879U);
+    CHECK(withM.registerValue(9) == static_cast<uint32_t>(-2));
+    CHECK(withM.registerValue(10) == 2U);
+}
+
+std::vector<uint8_t> makeElf(const std::vector<uint8_t>& program, const uint32_t memorySize)
+{
+    constexpr uint32_t dataOffset = 84;
+    std::vector<uint8_t> elf(dataOffset, 0);
+    elf[0] = 0x7f;
+    elf[1] = 'E';
+    elf[2] = 'L';
+    elf[3] = 'F';
+    elf[4] = 1;
+    elf[5] = 1;
+    elf[6] = 1;
+    put16(elf, 16, 2);
+    put16(elf, 18, 243);
+    put32(elf, 20, 1);
+    put32(elf, 24, 0);
+    put32(elf, 28, 52);
+    put16(elf, 40, 52);
+    put16(elf, 42, 32);
+    put16(elf, 44, 1);
+    put32(elf, 52, 1);
+    put32(elf, 56, dataOffset);
+    put32(elf, 60, 0);
+    put32(elf, 68, static_cast<uint32_t>(program.size()));
+    put32(elf, 72, memorySize);
+    put32(elf, 76, 5);
+    put32(elf, 80, 4);
+    elf.insert(elf.end(), program.begin(), program.end());
+    return elf;
+}
+
+void testElfAndUartIntegration()
+{
+    const std::vector<uint8_t> program =
+        words({0x100002b7U, encodeI('O', 0, 0, 6), encodeS(0, 6, 5, 2), encodeI('K', 0, 0, 6), encodeS(0, 6, 5, 2),
+               encodeI('\n', 0, 0, 6), encodeS(0, 6, 5, 2), 0x00100073U});
+    riscv32::Machine machine(4096);
+    std::string output;
+    machine.setUartOutput([&output](const uint8_t byte) { output.push_back(static_cast<char>(byte)); });
+
+    const riscv32::ElfLoadResult result =
+        riscv32::loadElf(makeElf(program, static_cast<uint32_t>(program.size() + 4U)), machine);
+    CHECK(result.success);
+    CHECK(result.loadedSegments == 1U);
+    while (machine.step())
+    {
+    }
+    CHECK(machine.stopReason() == riscv32::StopReason::ebreak);
+    CHECK(output == "OK\n");
+    CHECK(machine.statistics().mmioWrites == 3U);
+    CHECK(machine.debugRead32(static_cast<uint32_t>(program.size())) == 0U);
+}
+
+void testFaults()
+{
+    riscv32::Machine misaligned(4096);
+    loadAndReset(misaligned, words({encodeI(1, 0, 2, 1, 0x03)}));
+    CHECK(!misaligned.step());
+    CHECK(misaligned.stopReason() == riscv32::StopReason::fault);
+    CHECK(misaligned.error().find("Misaligned") != std::string::npos);
+
+    riscv32::Machine readOnly(4096);
+    loadAndReset(readOnly, words({encodeS(0, 2, 1, 2)}));
+    readOnly.setRegister(1, riscv32::ROM_BASE);
+    readOnly.setRegister(2, 0x12345678U);
+    CHECK(!readOnly.step());
+    CHECK(readOnly.error().find("read-only ROM") != std::string::npos);
+
+    riscv32::Machine illegal(4096);
+    loadAndReset(illegal, words({0xffffffffU}));
+    CHECK(!illegal.step());
+    CHECK(illegal.error().find("Illegal instruction") != std::string::npos);
+}
+} // namespace
 
 int main()
 {
@@ -313,7 +331,8 @@ int main()
     testElfAndUartIntegration();
     testFaults();
 
-    if ( failures != 0 ) {
+    if (failures != 0)
+    {
         std::cerr << failures << " test(s) failed\n";
         return 1;
     }
