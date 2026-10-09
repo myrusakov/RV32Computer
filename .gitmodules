@@ -1,0 +1,4 @@
+[submodule "fheroes2"]
+	path = fheroes2
+	url = https://github.com/myrusakov/fheroes2.git
+	ignore = untracked

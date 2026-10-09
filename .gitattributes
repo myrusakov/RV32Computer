@@ -1,0 +1,11 @@
+* text=auto
+
+*.circ text eol=lf
+*.md text eol=lf
+*.c text eol=lf
+*.cpp text eol=lf
+*.h text eol=lf
+*.S text eol=lf
+*.ld text eol=lf
+*.bat text eol=crlf
+

@@ -1,0 +1,73 @@
+cmake_minimum_required(VERSION 3.20)
+
+project(riscv32-emulator VERSION 0.1.0 LANGUAGES CXX)
+
+option(RISCV32_EMULATOR_BUILD_TESTS "Build emulator tests" ON)
+
+add_library(riscv32-core
+    src/elf_loader.cpp
+    src/machine.cpp
+)
+target_include_directories(riscv32-core PUBLIC include)
+target_compile_features(riscv32-core PUBLIC cxx_std_17)
+
+function(riscv32_enable_warnings target_name)
+    if(MSVC)
+        target_compile_options(${target_name} PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(${target_name} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endfunction()
+
+riscv32_enable_warnings(riscv32-core)
+
+add_executable(riscv32-emulator src/main.cpp)
+target_link_libraries(riscv32-emulator PRIVATE riscv32-core)
+riscv32_enable_warnings(riscv32-emulator)
+
+find_program(RISCV_GCC NAMES riscv64-unknown-elf-gcc riscv32-unknown-elf-gcc)
+find_program(RISCV_CLANG NAMES clang)
+find_program(RISCV_LLD NAMES ld.lld)
+
+if(RISCV_GCC)
+    set(RISCV_GUEST_COMPILER ${RISCV_GCC})
+    set(RISCV_GUEST_TARGET_OPTIONS)
+elseif(RISCV_CLANG AND RISCV_LLD)
+    set(RISCV_GUEST_COMPILER ${RISCV_CLANG})
+    set(RISCV_GUEST_TARGET_OPTIONS --target=riscv32-unknown-elf -fuse-ld=lld)
+endif()
+
+if(RISCV_GUEST_COMPILER)
+    add_custom_command(
+        OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/guest/hello.elf
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/guest
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/guest/tmp
+        COMMAND ${CMAKE_COMMAND} -E env
+            TMP=${CMAKE_CURRENT_BINARY_DIR}/guest/tmp
+            TEMP=${CMAKE_CURRENT_BINARY_DIR}/guest/tmp
+            ${RISCV_GUEST_COMPILER}
+            ${RISCV_GUEST_TARGET_OPTIONS}
+            -march=rv32i -mabi=ilp32 -mcmodel=medany -msmall-data-limit=0
+            -ffreestanding -fno-pic -fno-pie -nostdlib
+            -Wl,--gc-sections -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/guest/hello.map
+            -T ${CMAKE_CURRENT_SOURCE_DIR}/guest/linker.ld
+            ${CMAKE_CURRENT_SOURCE_DIR}/guest/start.S
+            ${CMAKE_CURRENT_SOURCE_DIR}/guest/main.c
+            -o ${CMAKE_CURRENT_BINARY_DIR}/guest/hello.elf
+        DEPENDS guest/linker.ld guest/start.S guest/main.c
+        VERBATIM
+    )
+    add_custom_target(riscv32-hello DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/guest/hello.elf)
+else()
+    message(STATUS "RISC-V bare-metal GCC or Clang with LLD not found; the riscv32-hello target is unavailable")
+endif()
+
+if(RISCV32_EMULATOR_BUILD_TESTS)
+    enable_testing()
+    add_executable(riscv32-tests
+        tests/test_main.cpp
+    )
+    target_link_libraries(riscv32-tests PRIVATE riscv32-core)
+    riscv32_enable_warnings(riscv32-tests)
+    add_test(NAME riscv32-tests COMMAND riscv32-tests)
+endif()
