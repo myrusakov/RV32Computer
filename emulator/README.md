@@ -13,7 +13,7 @@ Implemented in v0.1:
 - ELF32 little-endian RISC-V executable loader;
 - transmit-only UART data register at `0x10000000` and ready status at
   `0x10000004` (bit 0 is always one);
-- unlimited, 5, 10, 25 and 50 MHz pacing modes;
+- unlimited or any positive integer MHz pacing mode;
 - instruction, cycle, memory and MMIO counters.
 
 The current timing model charges one virtual cycle per instruction. The counters
@@ -46,12 +46,14 @@ to the UART MMIO register and ends with `EBREAK`.
 
 ```text
 riscv32-emulator <program.elf>
-  [--mhz unlimited|5|10|25|50]
+  [--mhz N|unlimited]
   [--ram-mib N]
   [--max-instructions N]
   [--enable-m]
   [--stats]
 ```
+
+`N` is any positive integer frequency in MHz, for example `1`, `10` or `50`.
 
 `ECALL` and `EBREAK` currently stop the virtual machine successfully. Invalid
 instructions, accesses outside the memory map, writes to ROM and misaligned

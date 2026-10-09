@@ -23,6 +23,9 @@ riscv32_enable_warnings(riscv32-core)
 
 add_executable(riscv32-emulator src/main.cpp)
 target_link_libraries(riscv32-emulator PRIVATE riscv32-core)
+if(WIN32)
+    target_link_libraries(riscv32-emulator PRIVATE winmm)
+endif()
 riscv32_enable_warnings(riscv32-emulator)
 
 find_program(RISCV_GCC NAMES riscv64-unknown-elf-gcc riscv32-unknown-elf-gcc)

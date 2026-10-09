@@ -10,8 +10,54 @@
 #include <string>
 #include <thread>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+// clang-format off: timeapi.h requires the Windows base types.
+#include <windows.h>
+#include <timeapi.h>
+// clang-format on
+#endif
+
 namespace
 {
+constexpr uint64_t HERTZ_PER_MHZ = 1000000U;
+constexpr uint64_t PACING_BATCH_INSTRUCTIONS = 0x4000U;
+constexpr auto SLEEP_RESERVE = std::chrono::milliseconds(2);
+
+class ClockResolutionGuard
+{
+  public:
+    explicit ClockResolutionGuard(const bool enabled)
+    {
+#ifdef _WIN32
+        _active = enabled && timeBeginPeriod(1U) == TIMERR_NOERROR;
+#else
+        static_cast<void>(enabled);
+#endif
+    }
+
+    ~ClockResolutionGuard()
+    {
+#ifdef _WIN32
+        if (_active)
+        {
+            timeEndPeriod(1U);
+        }
+#endif
+    }
+
+    ClockResolutionGuard(const ClockResolutionGuard&) = delete;
+    ClockResolutionGuard& operator=(const ClockResolutionGuard&) = delete;
+
+  private:
+    bool _active = false;
+};
+
 struct Options
 {
     std::string elfPath;
@@ -24,9 +70,8 @@ struct Options
 
 void printUsage(const char* executable)
 {
-    std::cerr
-        << "Usage: " << executable
-        << " <program.elf> [--mhz unlimited|5|10|25|50] [--ram-mib N] [--max-instructions N] [--enable-m] [--stats]\n";
+    std::cerr << "Usage: " << executable
+              << " <program.elf> [--mhz N|unlimited] [--ram-mib N] [--max-instructions N] [--enable-m] [--stats]\n";
 }
 
 bool parseUnsigned(const std::string& text, uint64_t& value)
@@ -71,11 +116,12 @@ bool parseOptions(const int argc, char** argv, Options& options)
             else
             {
                 uint64_t mhz = 0;
-                if (!parseUnsigned(speed, mhz) || (mhz != 5U && mhz != 10U && mhz != 25U && mhz != 50U))
+                if (!parseUnsigned(speed, mhz) || mhz == 0U ||
+                    mhz > std::numeric_limits<uint64_t>::max() / HERTZ_PER_MHZ)
                 {
                     return false;
                 }
-                options.clockHz = mhz * 1000000U;
+                options.clockHz = mhz * HERTZ_PER_MHZ;
             }
         }
         else if (argument == "--ram-mib" && i + 1 < argc)
@@ -117,6 +163,42 @@ const char* stopReasonName(const riscv32::StopReason reason)
     }
     return "unknown";
 }
+
+void waitForVirtualTime(const std::chrono::steady_clock::time_point& start, const uint64_t cycles,
+                        const uint64_t clockHz)
+{
+    if (clockHz == 0U)
+    {
+        return;
+    }
+
+    const auto virtualElapsed =
+        std::chrono::duration<double>(static_cast<double>(cycles) / static_cast<double>(clockHz));
+    const auto target = start + std::chrono::duration_cast<std::chrono::steady_clock::duration>(virtualElapsed);
+
+    while (true)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= target)
+        {
+            return;
+        }
+
+        const auto remaining = target - now;
+        if (remaining > SLEEP_RESERVE)
+        {
+            std::this_thread::sleep_for(remaining - SLEEP_RESERVE);
+        }
+        else
+        {
+            // A short busy wait avoids the coarse scheduling granularity of desktop operating systems.
+            while (std::chrono::steady_clock::now() < target)
+            {
+            }
+            return;
+        }
+    }
+}
 } // namespace
 
 int main(const int argc, char** argv)
@@ -149,19 +231,21 @@ int main(const int argc, char** argv)
         return 2;
     }
 
+    const ClockResolutionGuard clockResolution(options.clockHz != 0U);
     const auto start = std::chrono::steady_clock::now();
     uint64_t executed = 0;
     while (executed < options.maxInstructions && machine.step())
     {
         ++executed;
-        if (options.clockHz != 0U && (executed & 0x3fffU) == 0U)
+        if (options.clockHz != 0U && executed % PACING_BATCH_INSTRUCTIONS == 0U)
         {
-            const auto virtualElapsed = std::chrono::duration<double>(static_cast<double>(machine.statistics().cycles) /
-                                                                      static_cast<double>(options.clockHz));
-            const auto target = start + std::chrono::duration_cast<std::chrono::steady_clock::duration>(virtualElapsed);
-            std::this_thread::sleep_until(target);
+            waitForVirtualTime(start, machine.statistics().cycles, options.clockHz);
         }
     }
+
+    // Programs shorter than one pacing batch still need to observe their virtual execution time.
+    waitForVirtualTime(start, machine.statistics().cycles, options.clockHz);
+
     const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     if (options.printStats)
     {
