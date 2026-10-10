@@ -15,6 +15,7 @@ Implemented in v0.1:
   `0x10000004` (bit 0 is always one);
 - read-only virtual timer and clock information starting at `0x10001000`;
 - 640 x 480, 8-bit indexed framebuffer with a 256-color palette;
+- keyboard event queue and polled mouse state;
 - unlimited or any positive integer MHz pacing mode;
 - instruction, cycle, memory, branch and MMIO counters;
 - per-instruction RV32I/RV32M profiling with console and JSON reports.
@@ -58,6 +59,14 @@ final frame remains visible after the guest stops until the window is closed:
 
 ```powershell
 build/riscv32-emulator.exe build/guest/framebuffer-demo.elf --mhz 10 --turbo --stats --window
+```
+
+The interactive input demo changes the background when a key is pressed, draws
+a mouse cursor, and exits on Escape:
+
+```powershell
+cmake --build build --target riscv32-input-demo
+build/riscv32-emulator.exe build/guest/input-demo.elf --mhz 10 --stats --window
 ```
 
 ## Command line
@@ -134,6 +143,26 @@ contract without introducing an SDL dependency. On Windows, `--window` uses the
 native window system to show the same framebuffer live, with redraws limited to
 approximately 60 Hz. Closing the window stops a running guest cleanly. Window
 rendering adds host overhead, so omit `--window` for performance measurements.
+
+## Keyboard and mouse
+
+Input uses 32-bit MMIO registers starting at `0x10004000`:
+
+| Address | Access | Value |
+| --- | --- | --- |
+| `0x10004000` | read | keyboard queue count in bits 0-7; overflow in bit 31 |
+| `0x10004004` | read | pop the oldest keyboard event, or zero if empty |
+| `0x10004008` | read | mouse X coordinate, 0-639 |
+| `0x1000400c` | read | mouse Y coordinate, 0-479 |
+| `0x10004010` | read | mouse button bits: left, right, middle, X1, X2 |
+| `0x10004014` | read | signed cumulative mouse-wheel steps |
+| `0x10004018` | read | sequence incremented whenever mouse state changes |
+| `0x1000401c` | write | control bits: clear queue, overflow, or wheel |
+
+Keyboard events use USB HID usage codes in bits 0-15. Bit 16 means key down;
+bit 17 marks an automatically repeated key-down event. The FIFO holds 64
+events. Mouse coordinates are scaled from the current window size back to the
+fixed `640 x 480` guest display.
 
 `ECALL` and `EBREAK` currently stop the virtual machine successfully. Invalid
 instructions, accesses outside the memory map, writes to ROM and misaligned

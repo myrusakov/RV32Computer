@@ -16,7 +16,7 @@ class DisplayWindow
     DisplayWindow(const DisplayWindow&) = delete;
     DisplayWindow& operator=(const DisplayWindow&) = delete;
 
-    bool open(std::string& error);
+    bool open(Machine& machine, std::string& error);
     bool update(const Machine& machine, bool forceRedraw = false);
     void showStopped();
 

@@ -41,6 +41,30 @@ constexpr uint32_t FRAMEBUFFER_STRIDE = FRAMEBUFFER_WIDTH;
 constexpr std::size_t FRAMEBUFFER_SIZE = static_cast<std::size_t>(FRAMEBUFFER_STRIDE) * FRAMEBUFFER_HEIGHT;
 constexpr uint32_t FRAMEBUFFER_END = FRAMEBUFFER_BASE + static_cast<uint32_t>(FRAMEBUFFER_SIZE);
 constexpr uint32_t DISPLAY_FORMAT_INDEXED8 = 1U;
+constexpr uint32_t INPUT_BASE = 0x10004000U;
+constexpr uint32_t INPUT_KEYBOARD_STATUS = INPUT_BASE;
+constexpr uint32_t INPUT_KEYBOARD_EVENT = INPUT_BASE + 4U;
+constexpr uint32_t INPUT_MOUSE_X = INPUT_BASE + 8U;
+constexpr uint32_t INPUT_MOUSE_Y = INPUT_BASE + 12U;
+constexpr uint32_t INPUT_MOUSE_BUTTONS = INPUT_BASE + 16U;
+constexpr uint32_t INPUT_MOUSE_WHEEL = INPUT_BASE + 20U;
+constexpr uint32_t INPUT_MOUSE_SEQUENCE = INPUT_BASE + 24U;
+constexpr uint32_t INPUT_CONTROL = INPUT_BASE + 28U;
+constexpr uint32_t INPUT_END = INPUT_BASE + 32U;
+constexpr std::size_t KEYBOARD_QUEUE_CAPACITY = 64U;
+constexpr uint32_t KEYBOARD_STATUS_COUNT_MASK = 0xffU;
+constexpr uint32_t KEYBOARD_STATUS_OVERFLOW = 1U << 31U;
+constexpr uint32_t KEY_EVENT_CODE_MASK = 0xffffU;
+constexpr uint32_t KEY_EVENT_PRESSED = 1U << 16U;
+constexpr uint32_t KEY_EVENT_REPEAT = 1U << 17U;
+constexpr uint32_t INPUT_CONTROL_CLEAR_KEYBOARD = 1U;
+constexpr uint32_t INPUT_CONTROL_CLEAR_OVERFLOW = 1U << 1U;
+constexpr uint32_t INPUT_CONTROL_CLEAR_WHEEL = 1U << 2U;
+constexpr uint32_t MOUSE_BUTTON_LEFT = 1U;
+constexpr uint32_t MOUSE_BUTTON_RIGHT = 1U << 1U;
+constexpr uint32_t MOUSE_BUTTON_MIDDLE = 1U << 2U;
+constexpr uint32_t MOUSE_BUTTON_X1 = 1U << 3U;
+constexpr uint32_t MOUSE_BUTTON_X2 = 1U << 4U;
 constexpr uint32_t RAM_BASE = 0x80000000U;
 constexpr std::size_t DEFAULT_RAM_SIZE = 128U * 1024U * 1024U;
 
@@ -123,6 +147,9 @@ struct Statistics
     uint64_t framebufferWrites = 0;
     uint64_t framebufferReadBytes = 0;
     uint64_t framebufferWrittenBytes = 0;
+    uint64_t keyboardEvents = 0;
+    uint64_t keyboardEventsDropped = 0;
+    uint64_t mouseEvents = 0;
     uint64_t branches = 0;
     uint64_t branchesTaken = 0;
     std::array<uint64_t, INSTRUCTION_KIND_COUNT> instructionCounts{};
@@ -141,6 +168,9 @@ class Machine
     bool zeroImage(uint32_t address, std::size_t size);
 
     void setUartOutput(std::function<void(uint8_t)> output);
+    void pushKeyEvent(uint16_t code, bool pressed, bool repeated = false);
+    void setMouseState(uint32_t x, uint32_t y, uint32_t buttons);
+    void addMouseWheel(int32_t steps);
 
     uint32_t programCounter() const;
     void setProgramCounter(uint32_t value);
@@ -170,6 +200,15 @@ class Machine
     std::vector<uint8_t> _ram;
     std::array<uint8_t, PALETTE_SIZE> _palette{};
     std::vector<uint8_t> _framebuffer;
+    std::array<uint32_t, KEYBOARD_QUEUE_CAPACITY> _keyboardQueue{};
+    std::size_t _keyboardQueueHead = 0;
+    std::size_t _keyboardQueueSize = 0;
+    bool _keyboardQueueOverflow = false;
+    uint32_t _mouseX = 0;
+    uint32_t _mouseY = 0;
+    uint32_t _mouseButtons = 0;
+    uint32_t _mouseWheel = 0;
+    uint32_t _mouseSequence = 0;
     std::function<void(uint8_t)> _uartOutput;
     Statistics _statistics;
     StopReason _stopReason = StopReason::none;

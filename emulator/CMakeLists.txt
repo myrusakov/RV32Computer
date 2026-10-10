@@ -71,6 +71,7 @@ if(RISCV_GUEST_COMPILER)
 
     riscv32_add_guest(riscv32-hello hello guest/main.c)
     riscv32_add_guest(riscv32-framebuffer-demo framebuffer-demo guest/framebuffer_demo.c)
+    riscv32_add_guest(riscv32-input-demo input-demo guest/input_demo.c)
 else()
     message(STATUS "RISC-V bare-metal GCC or Clang with LLD not found; the riscv32-hello target is unavailable")
 endif()
@@ -98,6 +99,7 @@ if(CLANG_FORMAT_EXECUTABLE)
         tests/test_main.cpp
         guest/main.c
         guest/framebuffer_demo.c
+        guest/input_demo.c
     )
 
     add_custom_target(riscv32-format

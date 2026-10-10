@@ -401,6 +401,59 @@ void testDisplay()
     CHECK(readOnlyDisplay.error().find("read-only display") != std::string::npos);
 }
 
+void testInputController()
+{
+    riscv32::Machine machine(4096);
+    loadAndReset(machine, words({encodeI(0, 1, 2, 3, 0x03), encodeI(4, 1, 2, 4, 0x03), encodeI(4, 1, 2, 5, 0x03),
+                                 encodeI(0, 1, 2, 6, 0x03), encodeI(8, 1, 2, 7, 0x03), encodeI(12, 1, 2, 8, 0x03),
+                                 encodeI(16, 1, 2, 9, 0x03), encodeI(20, 1, 2, 10, 0x03), encodeI(24, 1, 2, 11, 0x03),
+                                 encodeS(28, 2, 1, 2), encodeI(20, 1, 2, 12, 0x03)}));
+    machine.setRegister(1, riscv32::INPUT_BASE);
+    machine.setRegister(2, riscv32::INPUT_CONTROL_CLEAR_WHEEL);
+    machine.pushKeyEvent(0x04U, true);
+    machine.pushKeyEvent(0x04U, false);
+    machine.setMouseState(123U, 321U, riscv32::MOUSE_BUTTON_LEFT | riscv32::MOUSE_BUTTON_RIGHT);
+    machine.addMouseWheel(-2);
+
+    for (int i = 0; i < 11; ++i)
+    {
+        CHECK(machine.step());
+    }
+
+    CHECK(machine.registerValue(3) == 2U);
+    CHECK(machine.registerValue(4) == (0x04U | riscv32::KEY_EVENT_PRESSED));
+    CHECK(machine.registerValue(5) == 0x04U);
+    CHECK(machine.registerValue(6) == 0U);
+    CHECK(machine.registerValue(7) == 123U);
+    CHECK(machine.registerValue(8) == 321U);
+    CHECK(machine.registerValue(9) == (riscv32::MOUSE_BUTTON_LEFT | riscv32::MOUSE_BUTTON_RIGHT));
+    CHECK(machine.registerValue(10) == static_cast<uint32_t>(-2));
+    CHECK(machine.registerValue(11) == 2U);
+    CHECK(machine.registerValue(12) == 0U);
+
+    const riscv32::Statistics& stats = machine.statistics();
+    CHECK(stats.loads == 10U);
+    CHECK(stats.stores == 1U);
+    CHECK(stats.mmioReads == 10U);
+    CHECK(stats.mmioWrites == 1U);
+    CHECK(stats.keyboardEvents == 2U);
+    CHECK(stats.keyboardEventsDropped == 0U);
+    CHECK(stats.mouseEvents == 2U);
+
+    riscv32::Machine overflow(4096);
+    loadAndReset(overflow, words({encodeI(0, 1, 2, 3, 0x03)}));
+    overflow.setRegister(1, riscv32::INPUT_BASE);
+    for (std::size_t i = 0; i <= riscv32::KEYBOARD_QUEUE_CAPACITY; ++i)
+    {
+        overflow.pushKeyEvent(0x04U, true);
+    }
+    CHECK(overflow.step());
+    CHECK((overflow.registerValue(3) & riscv32::KEYBOARD_STATUS_COUNT_MASK) == riscv32::KEYBOARD_QUEUE_CAPACITY);
+    CHECK((overflow.registerValue(3) & riscv32::KEYBOARD_STATUS_OVERFLOW) != 0U);
+    CHECK(overflow.statistics().keyboardEvents == riscv32::KEYBOARD_QUEUE_CAPACITY + 1U);
+    CHECK(overflow.statistics().keyboardEventsDropped == 1U);
+}
+
 std::vector<uint8_t> makeElf(const std::vector<uint8_t>& program, const uint32_t memorySize)
 {
     constexpr uint32_t dataOffset = 84;
@@ -488,6 +541,7 @@ int main()
     testInstructionStatistics();
     testTimer();
     testDisplay();
+    testInputController();
     testElfAndUartIntegration();
     testFaults();
 

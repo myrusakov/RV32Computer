@@ -48,6 +48,14 @@ void Machine::reset(const uint32_t entryPoint)
     _registers.fill(0);
     _pc = entryPoint;
     _statistics = {};
+    _keyboardQueueHead = 0;
+    _keyboardQueueSize = 0;
+    _keyboardQueueOverflow = false;
+    _mouseX = 0;
+    _mouseY = 0;
+    _mouseButtons = 0;
+    _mouseWheel = 0;
+    _mouseSequence = 0;
     _stopReason = StopReason::none;
     _error.clear();
 }
@@ -108,6 +116,54 @@ bool Machine::zeroImage(const uint32_t address, const std::size_t size)
 void Machine::setUartOutput(std::function<void(uint8_t)> output)
 {
     _uartOutput = std::move(output);
+}
+
+void Machine::pushKeyEvent(const uint16_t code, const bool pressed, const bool repeated)
+{
+    ++_statistics.keyboardEvents;
+    if (_keyboardQueueSize == _keyboardQueue.size())
+    {
+        _keyboardQueueOverflow = true;
+        ++_statistics.keyboardEventsDropped;
+        return;
+    }
+
+    uint32_t event = code;
+    if (pressed)
+    {
+        event |= KEY_EVENT_PRESSED;
+    }
+    if (repeated)
+    {
+        event |= KEY_EVENT_REPEAT;
+    }
+    const std::size_t tail = (_keyboardQueueHead + _keyboardQueueSize) % _keyboardQueue.size();
+    _keyboardQueue[tail] = event;
+    ++_keyboardQueueSize;
+}
+
+void Machine::setMouseState(const uint32_t x, const uint32_t y, const uint32_t buttons)
+{
+    if (_mouseX == x && _mouseY == y && _mouseButtons == buttons)
+    {
+        return;
+    }
+    _mouseX = x;
+    _mouseY = y;
+    _mouseButtons = buttons;
+    ++_mouseSequence;
+    ++_statistics.mouseEvents;
+}
+
+void Machine::addMouseWheel(const int32_t steps)
+{
+    if (steps == 0)
+    {
+        return;
+    }
+    _mouseWheel += static_cast<uint32_t>(steps);
+    ++_mouseSequence;
+    ++_statistics.mouseEvents;
 }
 
 uint32_t Machine::programCounter() const
@@ -348,6 +404,51 @@ bool Machine::readMemory(const uint32_t address, const unsigned width, uint32_t&
         return true;
     }
 
+    if (!instructionFetch && width == 4U && address >= INPUT_BASE && address < INPUT_END)
+    {
+        ++_statistics.mmioReads;
+        switch (address)
+        {
+        case INPUT_KEYBOARD_STATUS:
+            value = static_cast<uint32_t>(_keyboardQueueSize) & KEYBOARD_STATUS_COUNT_MASK;
+            if (_keyboardQueueOverflow)
+            {
+                value |= KEYBOARD_STATUS_OVERFLOW;
+            }
+            break;
+        case INPUT_KEYBOARD_EVENT:
+            value = 0U;
+            if (_keyboardQueueSize != 0U)
+            {
+                value = _keyboardQueue[_keyboardQueueHead];
+                _keyboardQueueHead = (_keyboardQueueHead + 1U) % _keyboardQueue.size();
+                --_keyboardQueueSize;
+            }
+            break;
+        case INPUT_MOUSE_X:
+            value = _mouseX;
+            break;
+        case INPUT_MOUSE_Y:
+            value = _mouseY;
+            break;
+        case INPUT_MOUSE_BUTTONS:
+            value = _mouseButtons;
+            break;
+        case INPUT_MOUSE_WHEEL:
+            value = _mouseWheel;
+            break;
+        case INPUT_MOUSE_SEQUENCE:
+            value = _mouseSequence;
+            break;
+        case INPUT_CONTROL:
+            value = 0U;
+            break;
+        default:
+            return fail("Read from unknown input register " + hexValue(address));
+        }
+        return true;
+    }
+
     return fail("Read from unmapped address " + hexValue(address));
 }
 
@@ -412,6 +513,30 @@ bool Machine::writeMemory(const uint32_t address, const unsigned width, const ui
             _framebuffer[offset + i] = static_cast<uint8_t>(value >> (i * 8U));
         }
         return true;
+    }
+
+    if (width == 4U && address == INPUT_CONTROL)
+    {
+        ++_statistics.mmioWrites;
+        if ((value & INPUT_CONTROL_CLEAR_KEYBOARD) != 0U)
+        {
+            _keyboardQueueHead = 0U;
+            _keyboardQueueSize = 0U;
+        }
+        if ((value & INPUT_CONTROL_CLEAR_OVERFLOW) != 0U)
+        {
+            _keyboardQueueOverflow = false;
+        }
+        if ((value & INPUT_CONTROL_CLEAR_WHEEL) != 0U)
+        {
+            _mouseWheel = 0U;
+        }
+        return true;
+    }
+
+    if (address >= INPUT_BASE && address < INPUT_END)
+    {
+        return fail("Write to read-only input register at " + hexValue(address));
     }
 
     if (address >= ROM_BASE && end <= static_cast<uint64_t>(ROM_BASE) + ROM_SIZE)

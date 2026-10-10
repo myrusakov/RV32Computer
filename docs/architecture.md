@@ -29,10 +29,11 @@ current emulator contract.
 - 256 writable `0x00RRGGBB` palette entries starting at `0x10003000`.
 - `640 x 480`, 8-bit indexed framebuffer at `0x20000000`, with a 640-byte
   stride and a total size of 307,200 bytes.
+- Input controller at `0x10004000`, containing a 64-entry USB HID keyboard
+  event FIFO plus polled mouse coordinates, buttons, wheel and change sequence.
 
 ## Planned devices
 
-- Keyboard and mouse controller.
 - Block storage backed by an SD card on hardware.
 - Rectangle-copy/fill blitter with transparent-color support.
 

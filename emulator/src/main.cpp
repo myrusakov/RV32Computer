@@ -259,8 +259,10 @@ void printStatistics(const riscv32::Machine& machine, const Options& options, co
               << " mmio_writes=" << stats.mmioWrites << " framebuffer_reads=" << stats.framebufferReads
               << " framebuffer_writes=" << stats.framebufferWrites
               << " framebuffer_read_bytes=" << stats.framebufferReadBytes
-              << " framebuffer_written_bytes=" << stats.framebufferWrittenBytes << " branches=" << stats.branches
-              << " branches_taken=" << stats.branchesTaken;
+              << " framebuffer_written_bytes=" << stats.framebufferWrittenBytes
+              << " keyboard_events=" << stats.keyboardEvents
+              << " keyboard_events_dropped=" << stats.keyboardEventsDropped << " mouse_events=" << stats.mouseEvents
+              << " branches=" << stats.branches << " branches_taken=" << stats.branchesTaken;
     if (options.clockHz != 0U)
     {
         std::cerr << " virtual_seconds=" << virtualSeconds;
@@ -327,6 +329,9 @@ bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machin
            << ",\n    \"framebuffer_writes\": " << stats.framebufferWrites
            << ",\n    \"framebuffer_read_bytes\": " << stats.framebufferReadBytes
            << ",\n    \"framebuffer_written_bytes\": " << stats.framebufferWrittenBytes
+           << "\n  },\n  \"input\": {\n    \"keyboard_events\": " << stats.keyboardEvents
+           << ",\n    \"keyboard_events_dropped\": " << stats.keyboardEventsDropped
+           << ",\n    \"mouse_events\": " << stats.mouseEvents
            << "\n  },\n  \"branches\": {\n    \"total\": " << stats.branches
            << ",\n    \"taken\": " << stats.branchesTaken
            << ",\n    \"not_taken\": " << stats.branches - stats.branchesTaken
@@ -451,7 +456,7 @@ int main(const int argc, char** argv)
     if (options.showWindow)
     {
         std::string error;
-        if (!displayWindow.open(error))
+        if (!displayWindow.open(machine, error))
         {
             std::cerr << error << '\n';
             return 5;
