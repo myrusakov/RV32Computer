@@ -24,10 +24,14 @@ current emulator contract.
   `0x00`/`0x04`, 64-bit virtual microseconds at `0x08`/`0x0c`, and 64-bit
   configured frequency in hertz at `0x10`/`0x14`. Each half is read with a
   32-bit load.
+- Read-only display description at `0x10002000`: width, height, stride, format,
+  framebuffer base and palette base at consecutive 32-bit offsets.
+- 256 writable `0x00RRGGBB` palette entries starting at `0x10003000`.
+- `640 x 480`, 8-bit indexed framebuffer at `0x20000000`, with a 640-byte
+  stride and a total size of 307,200 bytes.
 
 ## Planned devices
 
-- 640 x 480, 8-bit indexed framebuffer and 256-color palette.
 - Keyboard and mouse controller.
 - Block storage backed by an SD card on hardware.
 - Rectangle-copy/fill blitter with transparent-color support.

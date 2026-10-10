@@ -39,7 +39,7 @@ const char* instructionKindName(const InstructionKind kind)
 }
 
 Machine::Machine(const std::size_t ramSize, const bool enableMExtension, const uint64_t clockHz)
-    : _ram(ramSize), _enableMExtension(enableMExtension), _clockHz(clockHz)
+    : _ram(ramSize), _framebuffer(FRAMEBUFFER_SIZE), _enableMExtension(enableMExtension), _clockHz(clockHz)
 {
 }
 
@@ -144,6 +144,27 @@ uint32_t Machine::debugRead32(const uint32_t address) const
 const Statistics& Machine::statistics() const
 {
     return _statistics;
+}
+
+const std::vector<uint8_t>& Machine::framebuffer() const
+{
+    return _framebuffer;
+}
+
+uint32_t Machine::paletteColor(const std::size_t index) const
+{
+    if (index >= PALETTE_ENTRY_COUNT)
+    {
+        return 0U;
+    }
+
+    const std::size_t offset = index * sizeof(uint32_t);
+    uint32_t color = 0;
+    for (unsigned i = 0; i < sizeof(uint32_t); ++i)
+    {
+        color |= static_cast<uint32_t>(_palette[offset + i]) << (i * 8U);
+    }
+    return color;
 }
 
 StopReason Machine::stopReason() const
@@ -271,6 +292,62 @@ bool Machine::readMemory(const uint32_t address, const unsigned width, uint32_t&
         return true;
     }
 
+    if (!instructionFetch && width == 4U && address >= DISPLAY_BASE && address < DISPLAY_END)
+    {
+        ++_statistics.mmioReads;
+        switch (address)
+        {
+        case DISPLAY_WIDTH_REGISTER:
+            value = FRAMEBUFFER_WIDTH;
+            break;
+        case DISPLAY_HEIGHT_REGISTER:
+            value = FRAMEBUFFER_HEIGHT;
+            break;
+        case DISPLAY_STRIDE_REGISTER:
+            value = FRAMEBUFFER_STRIDE;
+            break;
+        case DISPLAY_FORMAT_REGISTER:
+            value = DISPLAY_FORMAT_INDEXED8;
+            break;
+        case DISPLAY_FRAMEBUFFER_BASE_REGISTER:
+            value = FRAMEBUFFER_BASE;
+            break;
+        case DISPLAY_PALETTE_BASE_REGISTER:
+            value = PALETTE_BASE;
+            break;
+        default:
+            return fail("Read from unknown display register " + hexValue(address));
+        }
+        return true;
+    }
+
+    const uint64_t end = static_cast<uint64_t>(address) + width;
+    if (!instructionFetch && address >= PALETTE_BASE && end <= PALETTE_END)
+    {
+        ++_statistics.mmioReads;
+        value = 0U;
+        const std::size_t offset = address - PALETTE_BASE;
+        for (unsigned i = 0; i < width; ++i)
+        {
+            value |= static_cast<uint32_t>(_palette[offset + i]) << (i * 8U);
+        }
+        return true;
+    }
+
+    if (!instructionFetch && address >= FRAMEBUFFER_BASE && end <= FRAMEBUFFER_END)
+    {
+        ++_statistics.mmioReads;
+        ++_statistics.framebufferReads;
+        _statistics.framebufferReadBytes += width;
+        value = 0U;
+        const std::size_t offset = address - FRAMEBUFFER_BASE;
+        for (unsigned i = 0; i < width; ++i)
+        {
+            value |= static_cast<uint32_t>(_framebuffer[offset + i]) << (i * 8U);
+        }
+        return true;
+    }
+
     return fail("Read from unmapped address " + hexValue(address));
 }
 
@@ -303,9 +380,38 @@ bool Machine::writeMemory(const uint32_t address, const unsigned width, const ui
         return true;
     }
 
-    if (width == 4U && address >= TIMER_BASE && address < TIMER_END)
+    if (address >= TIMER_BASE && address < TIMER_END)
     {
         return fail("Write to read-only timer register at " + hexValue(address));
+    }
+
+    if (address >= DISPLAY_BASE && address < DISPLAY_END)
+    {
+        return fail("Write to read-only display register at " + hexValue(address));
+    }
+
+    if (address >= PALETTE_BASE && end <= PALETTE_END)
+    {
+        ++_statistics.mmioWrites;
+        const std::size_t offset = address - PALETTE_BASE;
+        for (unsigned i = 0; i < width; ++i)
+        {
+            _palette[offset + i] = static_cast<uint8_t>(value >> (i * 8U));
+        }
+        return true;
+    }
+
+    if (address >= FRAMEBUFFER_BASE && end <= FRAMEBUFFER_END)
+    {
+        ++_statistics.mmioWrites;
+        ++_statistics.framebufferWrites;
+        _statistics.framebufferWrittenBytes += width;
+        const std::size_t offset = address - FRAMEBUFFER_BASE;
+        for (unsigned i = 0; i < width; ++i)
+        {
+            _framebuffer[offset + i] = static_cast<uint8_t>(value >> (i * 8U));
+        }
+        return true;
     }
 
     if (address >= ROM_BASE && end <= static_cast<uint64_t>(ROM_BASE) + ROM_SIZE)

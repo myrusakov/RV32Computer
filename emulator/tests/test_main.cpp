@@ -358,6 +358,49 @@ void testTimer()
     CHECK(readOnlyTimer.error().find("read-only timer") != std::string::npos);
 }
 
+void testDisplay()
+{
+    riscv32::Machine machine(4096);
+    loadAndReset(machine, words({encodeI(0, 1, 2, 3, 0x03), encodeI(4, 1, 2, 4, 0x03), encodeI(8, 1, 2, 7, 0x03),
+                                 encodeI(12, 1, 2, 8, 0x03), encodeI(16, 1, 2, 9, 0x03), encodeI(20, 1, 2, 10, 0x03),
+                                 encodeS(0, 2, 5, 2), encodeS(0, 2, 6, 0), encodeI(0, 6, 4, 11, 0x03)}));
+    machine.setRegister(1, riscv32::DISPLAY_BASE);
+    machine.setRegister(2, 0x00112233U);
+    machine.setRegister(5, riscv32::PALETTE_BASE + 4U);
+    machine.setRegister(6, riscv32::FRAMEBUFFER_BASE);
+
+    for (int i = 0; i < 9; ++i)
+    {
+        CHECK(machine.step());
+    }
+
+    CHECK(machine.registerValue(3) == riscv32::FRAMEBUFFER_WIDTH);
+    CHECK(machine.registerValue(4) == riscv32::FRAMEBUFFER_HEIGHT);
+    CHECK(machine.registerValue(7) == riscv32::FRAMEBUFFER_STRIDE);
+    CHECK(machine.registerValue(8) == riscv32::DISPLAY_FORMAT_INDEXED8);
+    CHECK(machine.registerValue(9) == riscv32::FRAMEBUFFER_BASE);
+    CHECK(machine.registerValue(10) == riscv32::PALETTE_BASE);
+    CHECK(machine.registerValue(11) == 0x33U);
+    CHECK(machine.paletteColor(1) == 0x00112233U);
+    CHECK(machine.framebuffer()[0] == 0x33U);
+
+    const riscv32::Statistics& stats = machine.statistics();
+    CHECK(stats.loads == 7U);
+    CHECK(stats.stores == 2U);
+    CHECK(stats.mmioReads == 7U);
+    CHECK(stats.mmioWrites == 2U);
+    CHECK(stats.framebufferReads == 1U);
+    CHECK(stats.framebufferWrites == 1U);
+    CHECK(stats.framebufferReadBytes == 1U);
+    CHECK(stats.framebufferWrittenBytes == 1U);
+
+    riscv32::Machine readOnlyDisplay(4096);
+    loadAndReset(readOnlyDisplay, words({encodeS(0, 2, 1, 2)}));
+    readOnlyDisplay.setRegister(1, riscv32::DISPLAY_BASE);
+    CHECK(!readOnlyDisplay.step());
+    CHECK(readOnlyDisplay.error().find("read-only display") != std::string::npos);
+}
+
 std::vector<uint8_t> makeElf(const std::vector<uint8_t>& program, const uint32_t memorySize)
 {
     constexpr uint32_t dataOffset = 84;
@@ -444,6 +487,7 @@ int main()
     testMExtension();
     testInstructionStatistics();
     testTimer();
+    testDisplay();
     testElfAndUartIntegration();
     testFaults();
 

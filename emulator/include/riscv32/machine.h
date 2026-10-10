@@ -22,6 +22,25 @@ constexpr uint32_t TIMER_TIME_US_HIGH = TIMER_BASE + 12U;
 constexpr uint32_t TIMER_FREQUENCY_LOW = TIMER_BASE + 16U;
 constexpr uint32_t TIMER_FREQUENCY_HIGH = TIMER_BASE + 20U;
 constexpr uint32_t TIMER_END = TIMER_BASE + 24U;
+constexpr uint32_t DISPLAY_BASE = 0x10002000U;
+constexpr uint32_t DISPLAY_WIDTH_REGISTER = DISPLAY_BASE;
+constexpr uint32_t DISPLAY_HEIGHT_REGISTER = DISPLAY_BASE + 4U;
+constexpr uint32_t DISPLAY_STRIDE_REGISTER = DISPLAY_BASE + 8U;
+constexpr uint32_t DISPLAY_FORMAT_REGISTER = DISPLAY_BASE + 12U;
+constexpr uint32_t DISPLAY_FRAMEBUFFER_BASE_REGISTER = DISPLAY_BASE + 16U;
+constexpr uint32_t DISPLAY_PALETTE_BASE_REGISTER = DISPLAY_BASE + 20U;
+constexpr uint32_t DISPLAY_END = DISPLAY_BASE + 24U;
+constexpr uint32_t PALETTE_BASE = 0x10003000U;
+constexpr std::size_t PALETTE_ENTRY_COUNT = 256U;
+constexpr std::size_t PALETTE_SIZE = PALETTE_ENTRY_COUNT * sizeof(uint32_t);
+constexpr uint32_t PALETTE_END = PALETTE_BASE + static_cast<uint32_t>(PALETTE_SIZE);
+constexpr uint32_t FRAMEBUFFER_BASE = 0x20000000U;
+constexpr uint32_t FRAMEBUFFER_WIDTH = 640U;
+constexpr uint32_t FRAMEBUFFER_HEIGHT = 480U;
+constexpr uint32_t FRAMEBUFFER_STRIDE = FRAMEBUFFER_WIDTH;
+constexpr std::size_t FRAMEBUFFER_SIZE = static_cast<std::size_t>(FRAMEBUFFER_STRIDE) * FRAMEBUFFER_HEIGHT;
+constexpr uint32_t FRAMEBUFFER_END = FRAMEBUFFER_BASE + static_cast<uint32_t>(FRAMEBUFFER_SIZE);
+constexpr uint32_t DISPLAY_FORMAT_INDEXED8 = 1U;
 constexpr uint32_t RAM_BASE = 0x80000000U;
 constexpr std::size_t DEFAULT_RAM_SIZE = 128U * 1024U * 1024U;
 
@@ -100,6 +119,10 @@ struct Statistics
     uint64_t stores = 0;
     uint64_t mmioReads = 0;
     uint64_t mmioWrites = 0;
+    uint64_t framebufferReads = 0;
+    uint64_t framebufferWrites = 0;
+    uint64_t framebufferReadBytes = 0;
+    uint64_t framebufferWrittenBytes = 0;
     uint64_t branches = 0;
     uint64_t branchesTaken = 0;
     std::array<uint64_t, INSTRUCTION_KIND_COUNT> instructionCounts{};
@@ -126,6 +149,8 @@ class Machine
     uint32_t debugRead32(uint32_t address) const;
 
     const Statistics& statistics() const;
+    const std::vector<uint8_t>& framebuffer() const;
+    uint32_t paletteColor(std::size_t index) const;
     StopReason stopReason() const;
     const std::string& error() const;
     bool mExtensionEnabled() const;
@@ -143,6 +168,8 @@ class Machine
     uint32_t _pc = ROM_BASE;
     std::array<uint8_t, ROM_SIZE> _rom{};
     std::vector<uint8_t> _ram;
+    std::array<uint8_t, PALETTE_SIZE> _palette{};
+    std::vector<uint8_t> _framebuffer;
     std::function<void(uint8_t)> _uartOutput;
     Statistics _statistics;
     StopReason _stopReason = StopReason::none;

@@ -10,6 +10,7 @@
 #include <limits>
 #include <string>
 #include <thread>
+#include <vector>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -69,13 +70,14 @@ struct Options
     bool printStats = false;
     bool turbo = false;
     std::string statsJsonPath;
+    std::string framebufferDumpPath;
 };
 
 void printUsage(const char* executable)
 {
     std::cerr << "Usage: " << executable
               << " <program.elf> [--mhz N|unlimited] [--ram-mib N] [--max-instructions N] [--enable-m] [--stats]"
-                 " [--stats-json FILE] [--turbo]\n";
+                 " [--stats-json FILE] [--framebuffer-dump FILE] [--turbo]\n";
 }
 
 bool parseUnsigned(const std::string& text, uint64_t& value)
@@ -118,6 +120,14 @@ bool parseOptions(const int argc, char** argv, Options& options)
         {
             options.statsJsonPath = argv[++i];
             if (options.statsJsonPath.empty())
+            {
+                return false;
+            }
+        }
+        else if (argument == "--framebuffer-dump" && i + 1 < argc)
+        {
+            options.framebufferDumpPath = argv[++i];
+            if (options.framebufferDumpPath.empty())
             {
                 return false;
             }
@@ -239,7 +249,10 @@ void printStatistics(const riscv32::Machine& machine, const Options& options, co
               << "instructions=" << stats.instructions << " cycles=" << stats.cycles
               << " cpi=" << ratio(stats.cycles, stats.instructions) << " fetches=" << stats.instructionFetches
               << " loads=" << stats.loads << " stores=" << stats.stores << " mmio_reads=" << stats.mmioReads
-              << " mmio_writes=" << stats.mmioWrites << " branches=" << stats.branches
+              << " mmio_writes=" << stats.mmioWrites << " framebuffer_reads=" << stats.framebufferReads
+              << " framebuffer_writes=" << stats.framebufferWrites
+              << " framebuffer_read_bytes=" << stats.framebufferReadBytes
+              << " framebuffer_written_bytes=" << stats.framebufferWrittenBytes << " branches=" << stats.branches
               << " branches_taken=" << stats.branchesTaken;
     if (options.clockHz != 0U)
     {
@@ -302,6 +315,10 @@ bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machin
            << "\n  },\n  \"memory\": {\n    \"instruction_fetches\": " << stats.instructionFetches
            << ",\n    \"loads\": " << stats.loads << ",\n    \"stores\": " << stats.stores
            << ",\n    \"mmio_reads\": " << stats.mmioReads << ",\n    \"mmio_writes\": " << stats.mmioWrites
+           << ",\n    \"framebuffer_reads\": " << stats.framebufferReads
+           << ",\n    \"framebuffer_writes\": " << stats.framebufferWrites
+           << ",\n    \"framebuffer_read_bytes\": " << stats.framebufferReadBytes
+           << ",\n    \"framebuffer_written_bytes\": " << stats.framebufferWrittenBytes
            << "\n  },\n  \"branches\": {\n    \"total\": " << stats.branches
            << ",\n    \"taken\": " << stats.branchesTaken
            << ",\n    \"not_taken\": " << stats.branches - stats.branchesTaken
@@ -319,6 +336,35 @@ bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machin
     if (!output)
     {
         error = "Cannot write statistics file: " + path;
+        return false;
+    }
+    return true;
+}
+
+bool writeFramebufferPpm(const std::string& path, const riscv32::Machine& machine, std::string& error)
+{
+    std::ofstream output(path, std::ios::out | std::ios::binary | std::ios::trunc);
+    if (!output)
+    {
+        error = "Cannot open framebuffer dump: " + path;
+        return false;
+    }
+
+    output << "P6\n" << riscv32::FRAMEBUFFER_WIDTH << ' ' << riscv32::FRAMEBUFFER_HEIGHT << "\n255\n";
+    std::vector<uint8_t> rgb;
+    rgb.reserve(riscv32::FRAMEBUFFER_SIZE * 3U);
+    for (const uint8_t paletteIndex : machine.framebuffer())
+    {
+        const uint32_t color = machine.paletteColor(paletteIndex);
+        rgb.push_back(static_cast<uint8_t>(color >> 16U));
+        rgb.push_back(static_cast<uint8_t>(color >> 8U));
+        rgb.push_back(static_cast<uint8_t>(color));
+    }
+    output.write(reinterpret_cast<const char*>(rgb.data()), static_cast<std::streamsize>(rgb.size()));
+
+    if (!output)
+    {
+        error = "Cannot write framebuffer dump: " + path;
         return false;
     }
     return true;
@@ -417,6 +463,16 @@ int main(const int argc, char** argv)
     {
         std::string error;
         if (!writeStatisticsJson(options.statsJsonPath, machine, options, elapsed, error))
+        {
+            std::cerr << error << '\n';
+            return 4;
+        }
+    }
+
+    if (!options.framebufferDumpPath.empty())
+    {
+        std::string error;
+        if (!writeFramebufferPpm(options.framebufferDumpPath, machine, error))
         {
             std::cerr << error << '\n';
             return 4;

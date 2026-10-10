@@ -41,26 +41,33 @@ elseif(RISCV_CLANG AND RISCV_LLD)
 endif()
 
 if(RISCV_GUEST_COMPILER)
-    add_custom_command(
-        OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/guest/hello.elf
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/guest
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/guest/tmp
-        COMMAND ${CMAKE_COMMAND} -E env
-            TMP=${CMAKE_CURRENT_BINARY_DIR}/guest/tmp
-            TEMP=${CMAKE_CURRENT_BINARY_DIR}/guest/tmp
-            ${RISCV_GUEST_COMPILER}
-            ${RISCV_GUEST_TARGET_OPTIONS}
-            -march=rv32i -mabi=ilp32 -mcmodel=medany -msmall-data-limit=0
-            -ffreestanding -fno-pic -fno-pie -nostdlib
-            -Wl,--gc-sections -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/guest/hello.map
-            -T ${CMAKE_CURRENT_SOURCE_DIR}/guest/linker.ld
-            ${CMAKE_CURRENT_SOURCE_DIR}/guest/start.S
-            ${CMAKE_CURRENT_SOURCE_DIR}/guest/main.c
-            -o ${CMAKE_CURRENT_BINARY_DIR}/guest/hello.elf
-        DEPENDS guest/linker.ld guest/start.S guest/main.c
-        VERBATIM
-    )
-    add_custom_target(riscv32-hello DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/guest/hello.elf)
+    function(riscv32_add_guest target_name output_name source_file)
+        set(output_path ${CMAKE_CURRENT_BINARY_DIR}/guest/${output_name}.elf)
+        set(temp_path ${CMAKE_CURRENT_BINARY_DIR}/guest/tmp/${output_name})
+        add_custom_command(
+            OUTPUT ${output_path}
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/guest
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${temp_path}
+            COMMAND ${CMAKE_COMMAND} -E env
+                TMP=${temp_path}
+                TEMP=${temp_path}
+                ${RISCV_GUEST_COMPILER}
+                ${RISCV_GUEST_TARGET_OPTIONS}
+                -march=rv32i -mabi=ilp32 -mcmodel=medany -msmall-data-limit=0
+                -ffreestanding -fno-pic -fno-pie -nostdlib
+                -Wl,--gc-sections -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/guest/${output_name}.map
+                -T ${CMAKE_CURRENT_SOURCE_DIR}/guest/linker.ld
+                ${CMAKE_CURRENT_SOURCE_DIR}/guest/start.S
+                ${CMAKE_CURRENT_SOURCE_DIR}/${source_file}
+                -o ${output_path}
+            DEPENDS guest/linker.ld guest/start.S ${source_file}
+            VERBATIM
+        )
+        add_custom_target(${target_name} DEPENDS ${output_path})
+    endfunction()
+
+    riscv32_add_guest(riscv32-hello hello guest/main.c)
+    riscv32_add_guest(riscv32-framebuffer-demo framebuffer-demo guest/framebuffer_demo.c)
 else()
     message(STATUS "RISC-V bare-metal GCC or Clang with LLD not found; the riscv32-hello target is unavailable")
 endif()
@@ -85,6 +92,7 @@ if(CLANG_FORMAT_EXECUTABLE)
         src/main.cpp
         tests/test_main.cpp
         guest/main.c
+        guest/framebuffer_demo.c
     )
 
     add_custom_target(riscv32-format

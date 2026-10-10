@@ -14,6 +14,7 @@ Implemented in v0.1:
 - transmit-only UART data register at `0x10000000` and ready status at
   `0x10000004` (bit 0 is always one);
 - read-only virtual timer and clock information starting at `0x10001000`;
+- 640 x 480, 8-bit indexed framebuffer with a 256-color palette;
 - unlimited or any positive integer MHz pacing mode;
 - instruction, cycle, memory, branch and MMIO counters;
 - per-instruction RV32I/RV32M profiling with console and JSON reports.
@@ -44,6 +45,14 @@ The compiler must support the `riscv32-unknown-elf` target and
 `-march=rv32i -mabi=ilp32`. No C library is needed. The guest writes directly
 to the UART MMIO register and ends with `EBREAK`.
 
+The framebuffer demo fills the palette and draws a gradient. Run it in turbo
+mode and save the final frame as a binary PPM image:
+
+```powershell
+cmake --build build --target riscv32-framebuffer-demo
+build/riscv32-emulator.exe build/guest/framebuffer-demo.elf --mhz 10 --turbo --stats --framebuffer-dump frame.ppm
+```
+
 ## Command line
 
 ```text
@@ -54,6 +63,7 @@ riscv32-emulator <program.elf>
   [--enable-m]
   [--stats]
   [--stats-json FILE]
+  [--framebuffer-dump FILE]
   [--turbo]
 ```
 
@@ -90,6 +100,29 @@ time advance faster. To obtain a coherent 64-bit value while it is changing,
 read high, then low, then high again and retry if the two high values differ.
 With `--mhz unlimited`, frequency and virtual microseconds are zero; the cycle
 counter still works.
+
+## Display
+
+The display is a fixed `640 x 480` 8-bit indexed framebuffer. Display metadata
+is exposed as read-only 32-bit registers:
+
+| Address | Value |
+| --- | --- |
+| `0x10002000` | width: 640 pixels |
+| `0x10002004` | height: 480 pixels |
+| `0x10002008` | stride: 640 bytes |
+| `0x1000200c` | format: 1 (`INDEXED8`) |
+| `0x10002010` | framebuffer base: `0x20000000` |
+| `0x10002014` | palette base: `0x10003000` |
+
+The framebuffer occupies 307,200 bytes starting at `0x20000000`. Each byte is
+an index into the 256-entry palette. Palette entries are writable 32-bit
+`0x00RRGGBB` values starting at `0x10003000`. Byte, half-word and word accesses
+are supported for the framebuffer and palette.
+
+`--framebuffer-dump FILE` converts the final indexed frame to a binary PPM
+(`P6`) image. This is intentionally headless: it tests the guest-visible video
+contract without introducing an SDL dependency yet.
 
 `ECALL` and `EBREAK` currently stop the virtual machine successfully. Invalid
 instructions, accesses outside the memory map, writes to ROM and misaligned
