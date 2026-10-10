@@ -295,6 +295,16 @@ void writeJsonString(std::ostream& output, const std::string& value)
     output.put('"');
 }
 
+void printSection(std::ostream& output, const std::string& title)
+{
+    output << '\n' << title << '\n' << std::string(title.size(), '-') << '\n';
+}
+
+template <typename Value> void printMetric(std::ostream& output, const char* label, const Value& value)
+{
+    output << "  " << std::left << std::setw(30) << label << std::right << value << '\n';
+}
+
 void printStatistics(const riscv32::Machine& machine, const Options& options, const double wallSeconds,
                      const char* stopReason)
 {
@@ -303,57 +313,106 @@ void printStatistics(const riscv32::Machine& machine, const Options& options, co
     const SampleSummary frameInstructions = summarizeSamples(stats.frameInstructions);
     const SampleSummary frameCycles = summarizeSamples(stats.frameCycles);
 
-    std::cerr << "\nstop=" << stopReason << " pc=0x" << std::hex << std::setw(8) << std::setfill('0')
-              << machine.programCounter() << std::dec << std::setfill(' ') << "\n"
-              << "instructions=" << stats.instructions << " cycles=" << stats.cycles
-              << " cpi=" << ratio(stats.cycles, stats.instructions) << " fetches=" << stats.instructionFetches
-              << " loads=" << stats.loads << " stores=" << stats.stores << " mmio_reads=" << stats.mmioReads
-              << " mmio_writes=" << stats.mmioWrites << " framebuffer_reads=" << stats.framebufferReads
-              << " framebuffer_writes=" << stats.framebufferWrites
-              << " framebuffer_read_bytes=" << stats.framebufferReadBytes
-              << " framebuffer_written_bytes=" << stats.framebufferWrittenBytes
-              << " keyboard_events=" << stats.keyboardEvents
-              << " keyboard_events_dropped=" << stats.keyboardEventsDropped << " mouse_events=" << stats.mouseEvents
-              << " branches=" << stats.branches << " branches_taken=" << stats.branchesTaken;
+    std::ostream& output = std::cout;
+    printSection(output, "Run summary");
+    printMetric(output, "Stop reason", stopReason);
+    output << "  " << std::left << std::setw(30) << "Program counter" << std::right << "0x" << std::hex << std::setw(8)
+           << std::setfill('0') << machine.programCounter() << std::dec << std::setfill(' ') << '\n';
+    printMetric(output, "Instructions", stats.instructions);
+    printMetric(output, "Cycles", stats.cycles);
+    output << std::fixed << std::setprecision(2);
+    printMetric(output, "CPI", ratio(stats.cycles, stats.instructions));
     if (options.clockHz != 0U)
     {
-        std::cerr << " virtual_seconds=" << virtualSeconds;
+        output << std::setprecision(6);
+        printMetric(output, "Virtual seconds", virtualSeconds);
     }
-    std::cerr << " wall_seconds=" << wallSeconds << " wall_mips="
-              << (wallSeconds > 0.0 ? static_cast<double>(stats.instructions) / wallSeconds / 1000000.0 : 0.0);
+    output << std::setprecision(6);
+    printMetric(output, "Wall seconds", wallSeconds);
+    output << std::setprecision(2);
+    printMetric(output, "Host MIPS",
+                wallSeconds > 0.0 ? static_cast<double>(stats.instructions) / wallSeconds / 1000000.0 : 0.0);
+    output << std::defaultfloat;
+
+    printSection(output, "CPU and memory");
+    printMetric(output, "Instruction fetches", stats.instructionFetches);
+    printMetric(output, "Loads", stats.loads);
+    printMetric(output, "Stores", stats.stores);
+    printMetric(output, "MMIO reads", stats.mmioReads);
+    printMetric(output, "MMIO writes", stats.mmioWrites);
+    printMetric(output, "Framebuffer reads", stats.framebufferReads);
+    printMetric(output, "Framebuffer writes", stats.framebufferWrites);
+    printMetric(output, "Framebuffer bytes read", stats.framebufferReadBytes);
+    printMetric(output, "Framebuffer bytes written", stats.framebufferWrittenBytes);
+    printMetric(output, "Branches", stats.branches);
+    printMetric(output, "Branches taken", stats.branchesTaken);
+
+    if (stats.keyboardEvents != 0U || stats.keyboardEventsDropped != 0U || stats.mouseEvents != 0U)
+    {
+        printSection(output, "Input");
+        printMetric(output, "Keyboard events", stats.keyboardEvents);
+        printMetric(output, "Keyboard events dropped", stats.keyboardEventsDropped);
+        printMetric(output, "Mouse events", stats.mouseEvents);
+    }
 
     if (stats.blitterCommands != 0U)
     {
-        std::cerr << "\nblitter_commands=" << stats.blitterCommands << " blitter_fill=" << stats.blitterFillCommands
-                  << " blitter_copy=" << stats.blitterCopyCommands
-                  << " blitter_transparent_copy=" << stats.blitterTransparentCopyCommands
-                  << " blitter_pixels_requested=" << stats.blitterPixelsRequested
-                  << " blitter_pixels_written=" << stats.blitterPixelsWritten
-                  << " blitter_pixels_skipped=" << stats.blitterPixelsSkipped
-                  << " blitter_bytes_read=" << stats.blitterBytesRead
-                  << " blitter_bytes_written=" << stats.blitterBytesWritten
-                  << " blitter_busy_cycles=" << stats.blitterCyclesBusy << std::fixed << std::setprecision(2)
-                  << " blitter_busy_percent=" << 100.0 * ratio(stats.blitterCyclesBusy, stats.cycles)
-                  << std::defaultfloat;
+        printSection(output, "Blitter");
+        printMetric(output, "Commands", stats.blitterCommands);
+        printMetric(output, "Fill commands", stats.blitterFillCommands);
+        printMetric(output, "Copy commands", stats.blitterCopyCommands);
+        printMetric(output, "Transparent copy commands", stats.blitterTransparentCopyCommands);
+        printMetric(output, "Pixels requested", stats.blitterPixelsRequested);
+        printMetric(output, "Pixels written", stats.blitterPixelsWritten);
+        printMetric(output, "Pixels skipped", stats.blitterPixelsSkipped);
+        printMetric(output, "Bytes read", stats.blitterBytesRead);
+        printMetric(output, "Bytes written", stats.blitterBytesWritten);
+        printMetric(output, "Busy cycles", stats.blitterCyclesBusy);
+        output << std::fixed << std::setprecision(2);
+        printMetric(output, "Busy percent", 100.0 * ratio(stats.blitterCyclesBusy, stats.cycles));
+        output << std::defaultfloat;
     }
 
     if (stats.framesPresented != 0U)
     {
-        std::cerr << "\nframes=" << stats.framesPresented << " frame_instructions_total=" << frameInstructions.total
-                  << std::fixed << std::setprecision(2) << " frame_instructions_avg=" << frameInstructions.average
-                  << " frame_instructions_min=" << frameInstructions.minimum
-                  << " frame_instructions_p95=" << frameInstructions.percentile95
-                  << " frame_instructions_max=" << frameInstructions.maximum
-                  << " frame_cycles_total=" << frameCycles.total << " frame_cycles_avg=" << frameCycles.average
-                  << " frame_cycles_min=" << frameCycles.minimum << " frame_cycles_p95=" << frameCycles.percentile95
-                  << " frame_cycles_max=" << frameCycles.maximum << "\nestimated_fps: 5MHz="
-                  << estimatedFramesPerSecond(5U * HERTZ_PER_MHZ, frameCycles, stats.framesPresented)
-                  << " 10MHz=" << estimatedFramesPerSecond(10U * HERTZ_PER_MHZ, frameCycles, stats.framesPresented)
-                  << " 25MHz=" << estimatedFramesPerSecond(25U * HERTZ_PER_MHZ, frameCycles, stats.framesPresented)
-                  << " 50MHz=" << estimatedFramesPerSecond(50U * HERTZ_PER_MHZ, frameCycles, stats.framesPresented)
-                  << std::defaultfloat;
+        constexpr int labelWidth = 18;
+        constexpr int valueWidth = 14;
+        printSection(output, "Frames");
+        printMetric(output, "Presented", stats.framesPresented);
+        output << '\n'
+               << "  " << std::left << std::setw(labelWidth) << "Metric" << std::right << std::setw(valueWidth)
+               << "Total" << std::setw(valueWidth) << "Average" << std::setw(valueWidth) << "Minimum"
+               << std::setw(valueWidth) << "P95" << std::setw(valueWidth) << "Maximum" << '\n';
+        output << "  " << std::string(labelWidth + valueWidth * 5, '-') << '\n';
+        output << "  " << std::left << std::setw(labelWidth) << "Instructions" << std::right << std::setw(valueWidth)
+               << frameInstructions.total << std::fixed << std::setprecision(2) << std::setw(valueWidth)
+               << frameInstructions.average << std::defaultfloat << std::setw(valueWidth) << frameInstructions.minimum
+               << std::setw(valueWidth) << frameInstructions.percentile95 << std::setw(valueWidth)
+               << frameInstructions.maximum << '\n';
+        output << "  " << std::left << std::setw(labelWidth) << "Cycles" << std::right << std::setw(valueWidth)
+               << frameCycles.total << std::fixed << std::setprecision(2) << std::setw(valueWidth)
+               << frameCycles.average << std::defaultfloat << std::setw(valueWidth) << frameCycles.minimum
+               << std::setw(valueWidth) << frameCycles.percentile95 << std::setw(valueWidth) << frameCycles.maximum
+               << '\n';
+
+        output << "\n  Estimated frame rate\n"
+               << "  " << std::left << std::setw(12) << "Clock" << std::right << std::setw(10) << "FPS" << '\n'
+               << "  " << std::string(22, '-') << '\n'
+               << std::fixed << std::setprecision(2);
+        for (const uint64_t frequencyMhz : {5U, 10U, 25U, 50U})
+        {
+            output << "  " << std::left << std::setw(12) << (std::to_string(frequencyMhz) + " MHz") << std::right
+                   << std::setw(10)
+                   << estimatedFramesPerSecond(frequencyMhz * HERTZ_PER_MHZ, frameCycles, stats.framesPresented)
+                   << '\n';
+        }
+        output << std::defaultfloat;
     }
-    std::cerr << "\ninstruction_mix:\n";
+
+    printSection(output, "Instruction mix");
+    output << "  " << std::left << std::setw(14) << "Instruction" << std::right << std::setw(14) << "Count"
+           << std::setw(12) << "Percent" << '\n'
+           << "  " << std::string(40, '-') << '\n';
 
     for (std::size_t i = 0; i < stats.instructionCounts.size(); ++i)
     {
@@ -363,11 +422,11 @@ void printStatistics(const riscv32::Machine& machine, const Options& options, co
             continue;
         }
         const auto kind = static_cast<riscv32::InstructionKind>(i);
-        std::cerr << "  " << std::left << std::setw(8) << riscv32::instructionKindName(kind) << std::right
-                  << std::setw(12) << count << std::setw(9) << std::fixed << std::setprecision(2)
-                  << 100.0 * ratio(count, stats.instructions) << "%\n";
+        output << "  " << std::left << std::setw(14) << riscv32::instructionKindName(kind) << std::right
+               << std::setw(14) << count << std::setw(11) << std::fixed << std::setprecision(2)
+               << 100.0 * ratio(count, stats.instructions) << "%\n";
     }
-    std::cerr << std::defaultfloat;
+    output << std::defaultfloat;
 }
 
 bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machine, const Options& options,

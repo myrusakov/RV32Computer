@@ -128,7 +128,7 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
                 --stats
         )
         set_tests_properties(riscv32-blitter-demo PROPERTIES
-            PASS_REGULAR_EXPRESSION "blitter_commands=6"
+            PASS_REGULAR_EXPRESSION "Commands[ ]+6"
             TIMEOUT 5
         )
     endif()
