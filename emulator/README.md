@@ -53,6 +53,13 @@ cmake --build build --target riscv32-framebuffer-demo
 build/riscv32-emulator.exe build/guest/framebuffer-demo.elf --mhz 10 --turbo --stats --framebuffer-dump frame.ppm
 ```
 
+On Windows, add `--window` to display the framebuffer while the guest runs. The
+final frame remains visible after the guest stops until the window is closed:
+
+```powershell
+build/riscv32-emulator.exe build/guest/framebuffer-demo.elf --mhz 10 --turbo --stats --window
+```
+
 ## Command line
 
 ```text
@@ -64,6 +71,7 @@ riscv32-emulator <program.elf>
   [--stats]
   [--stats-json FILE]
   [--framebuffer-dump FILE]
+  [--window]
   [--turbo]
 ```
 
@@ -122,7 +130,10 @@ are supported for the framebuffer and palette.
 
 `--framebuffer-dump FILE` converts the final indexed frame to a binary PPM
 (`P6`) image. This is intentionally headless: it tests the guest-visible video
-contract without introducing an SDL dependency yet.
+contract without introducing an SDL dependency. On Windows, `--window` uses the
+native window system to show the same framebuffer live, with redraws limited to
+approximately 60 Hz. Closing the window stops a running guest cleanly. Window
+rendering adds host overhead, so omit `--window` for performance measurements.
 
 `ECALL` and `EBREAK` currently stop the virtual machine successfully. Invalid
 instructions, accesses outside the memory map, writes to ROM and misaligned

@@ -21,10 +21,13 @@ endfunction()
 
 riscv32_enable_warnings(riscv32-core)
 
-add_executable(riscv32-emulator src/main.cpp)
+add_executable(riscv32-emulator
+    src/display_window.cpp
+    src/main.cpp
+)
 target_link_libraries(riscv32-emulator PRIVATE riscv32-core)
 if(WIN32)
-    target_link_libraries(riscv32-emulator PRIVATE winmm)
+    target_link_libraries(riscv32-emulator PRIVATE gdi32 user32 winmm)
 endif()
 riscv32_enable_warnings(riscv32-emulator)
 
@@ -86,7 +89,9 @@ find_program(CLANG_FORMAT_EXECUTABLE NAMES clang-format)
 if(CLANG_FORMAT_EXECUTABLE)
     set(RISCV32_FORMAT_FILES
         include/riscv32/elf_loader.h
+        include/riscv32/display_window.h
         include/riscv32/machine.h
+        src/display_window.cpp
         src/elf_loader.cpp
         src/machine.cpp
         src/main.cpp

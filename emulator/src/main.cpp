@@ -1,3 +1,4 @@
+#include "riscv32/display_window.h"
 #include "riscv32/elf_loader.h"
 #include "riscv32/machine.h"
 
@@ -69,6 +70,7 @@ struct Options
     bool enableM = false;
     bool printStats = false;
     bool turbo = false;
+    bool showWindow = false;
     std::string statsJsonPath;
     std::string framebufferDumpPath;
 };
@@ -77,7 +79,7 @@ void printUsage(const char* executable)
 {
     std::cerr << "Usage: " << executable
               << " <program.elf> [--mhz N|unlimited] [--ram-mib N] [--max-instructions N] [--enable-m] [--stats]"
-                 " [--stats-json FILE] [--framebuffer-dump FILE] [--turbo]\n";
+                 " [--stats-json FILE] [--framebuffer-dump FILE] [--window] [--turbo]\n";
 }
 
 bool parseUnsigned(const std::string& text, uint64_t& value)
@@ -115,6 +117,10 @@ bool parseOptions(const int argc, char** argv, Options& options)
         else if (argument == "--turbo")
         {
             options.turbo = true;
+        }
+        else if (argument == "--window")
+        {
+            options.showWindow = true;
         }
         else if (argument == "--stats-json" && i + 1 < argc)
         {
@@ -239,13 +245,14 @@ void writeJsonString(std::ostream& output, const std::string& value)
     output.put('"');
 }
 
-void printStatistics(const riscv32::Machine& machine, const Options& options, const double wallSeconds)
+void printStatistics(const riscv32::Machine& machine, const Options& options, const double wallSeconds,
+                     const char* stopReason)
 {
     const riscv32::Statistics& stats = machine.statistics();
     const double virtualSeconds = options.clockHz == 0U ? 0.0 : ratio(stats.cycles, options.clockHz);
 
-    std::cerr << "\nstop=" << stopReasonName(machine.stopReason()) << " pc=0x" << std::hex << std::setw(8)
-              << std::setfill('0') << machine.programCounter() << std::dec << std::setfill(' ') << "\n"
+    std::cerr << "\nstop=" << stopReason << " pc=0x" << std::hex << std::setw(8) << std::setfill('0')
+              << machine.programCounter() << std::dec << std::setfill(' ') << "\n"
               << "instructions=" << stats.instructions << " cycles=" << stats.cycles
               << " cpi=" << ratio(stats.cycles, stats.instructions) << " fetches=" << stats.instructionFetches
               << " loads=" << stats.loads << " stores=" << stats.stores << " mmio_reads=" << stats.mmioReads
@@ -278,7 +285,7 @@ void printStatistics(const riscv32::Machine& machine, const Options& options, co
 }
 
 bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machine, const Options& options,
-                         const double wallSeconds, std::string& error)
+                         const double wallSeconds, const char* stopReason, std::string& error)
 {
     std::ofstream output(path, std::ios::out | std::ios::trunc);
     if (!output)
@@ -294,9 +301,10 @@ bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machin
            << ",\n    \"ram_bytes\": " << options.ramSize << ",\n    \"max_instructions\": " << options.maxInstructions
            << ",\n    \"m_extension\": " << (options.enableM ? "true" : "false")
            << ",\n    \"turbo\": " << (options.turbo ? "true" : "false")
+           << ",\n    \"window\": " << (options.showWindow ? "true" : "false")
            << ",\n    \"realtime_pacing\": " << (options.clockHz != 0U && !options.turbo ? "true" : "false")
            << "\n  },\n  \"stop\": {\n    \"reason\": ";
-    writeJsonString(output, stopReasonName(machine.stopReason()));
+    writeJsonString(output, stopReason);
     output << ",\n    \"program_counter\": " << machine.programCounter() << ",\n    \"error\": ";
     writeJsonString(output, machine.error());
     output << "\n  },\n  \"summary\": {\n    \"instructions\": " << stats.instructions
@@ -437,32 +445,63 @@ int main(const int argc, char** argv)
         return 2;
     }
 
+    riscv32::DisplayWindow displayWindow;
+    bool windowOpen = false;
+    bool stoppedByWindow = false;
+    if (options.showWindow)
+    {
+        std::string error;
+        if (!displayWindow.open(error))
+        {
+            std::cerr << error << '\n';
+            return 5;
+        }
+        windowOpen = displayWindow.update(machine, true);
+        stoppedByWindow = !windowOpen;
+    }
+
     const uint64_t pacingClockHz = options.turbo ? 0U : options.clockHz;
     const ClockResolutionGuard clockResolution(pacingClockHz != 0U);
     const auto start = std::chrono::steady_clock::now();
     uint64_t executed = 0;
-    while (executed < options.maxInstructions && machine.step())
+    while (!stoppedByWindow && executed < options.maxInstructions && machine.step())
     {
         ++executed;
+        if (windowOpen && executed % PACING_BATCH_INSTRUCTIONS == 0U && !displayWindow.update(machine))
+        {
+            windowOpen = false;
+            stoppedByWindow = true;
+            break;
+        }
         if (pacingClockHz != 0U && executed % PACING_BATCH_INSTRUCTIONS == 0U)
         {
             waitForVirtualTime(start, machine.statistics().cycles, pacingClockHz);
         }
     }
 
+    if (windowOpen && !displayWindow.update(machine, true))
+    {
+        windowOpen = false;
+        stoppedByWindow = machine.stopReason() == riscv32::StopReason::none;
+    }
+
     // Programs shorter than one pacing batch still need to observe their virtual execution time.
-    waitForVirtualTime(start, machine.statistics().cycles, pacingClockHz);
+    if (!stoppedByWindow)
+    {
+        waitForVirtualTime(start, machine.statistics().cycles, pacingClockHz);
+    }
 
     const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    const char* effectiveStopReason = stoppedByWindow ? "window closed" : stopReasonName(machine.stopReason());
     if (options.printStats)
     {
-        printStatistics(machine, options, elapsed);
+        printStatistics(machine, options, elapsed, effectiveStopReason);
     }
 
     if (!options.statsJsonPath.empty())
     {
         std::string error;
-        if (!writeStatisticsJson(options.statsJsonPath, machine, options, elapsed, error))
+        if (!writeStatisticsJson(options.statsJsonPath, machine, options, elapsed, effectiveStopReason, error))
         {
             std::cerr << error << '\n';
             return 4;
@@ -479,15 +518,29 @@ int main(const int argc, char** argv)
         }
     }
 
-    if (machine.stopReason() == riscv32::StopReason::fault)
+    int exitCode = 0;
+    if (stoppedByWindow)
+    {
+        std::cerr << "Framebuffer window closed\n";
+    }
+    else if (machine.stopReason() == riscv32::StopReason::fault)
     {
         std::cerr << "Emulator fault: " << machine.error() << '\n';
-        return 2;
+        exitCode = 2;
     }
-    if (machine.stopReason() == riscv32::StopReason::none)
+    else if (machine.stopReason() == riscv32::StopReason::none)
     {
         std::cerr << "Instruction limit reached\n";
-        return 3;
+        exitCode = 3;
     }
-    return 0;
+
+    if (windowOpen)
+    {
+        displayWindow.showStopped();
+        while (displayWindow.update(machine, true))
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(16));
+        }
+    }
+    return exitCode;
 }
