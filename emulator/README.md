@@ -32,6 +32,34 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
+## Rider
+
+Open the `emulator` directory as a CMake project. The checked-in
+`CMakePresets.json` provides `Debug` and `Release` profiles with separate build
+directories. Select the profile in the first toolbar menu, then select one of
+the shared run configurations in the next menu:
+
+- `Hello RV32I`;
+- `Framebuffer RV32I`;
+- `Input RV32I`;
+- `Framebuffer RV32IM`.
+
+The hammer builds the selected profile. The green Run button also builds the
+host emulator and the guest ELF required by the selected configuration before
+launching it. Paths use Rider's current-CMake-build-directory macro, so the
+same run configuration follows the selected `Debug` or `Release` profile.
+The profile applies to both products: `Debug` builds the guest with `-O0`, while
+`Release` builds it with `-O2`. Host optimization changes wall-clock emulator
+speed; guest optimization changes the emulated instruction count.
+
+Lowercase entries such as `riscv32-hello` and `riscv32-framebuffer-demo` are
+CMake build targets, not runnable applications. Rider lists them automatically;
+use the title-cased shared configurations above to run a guest.
+
+The bug button debugs the host-side emulator. Guest RISC-V instructions are
+currently interpreted, so ordinary Rider breakpoints cannot yet stop inside
+the guest C or assembly sources.
+
 ## Guest example
 
 The optional `riscv32-hello` target is added when CMake finds either
@@ -43,10 +71,10 @@ build/riscv32-emulator.exe build/guest/hello.elf --mhz 10 --stats
 ```
 
 The compiler must support the `riscv32-unknown-elf` target and
-`-march=rv32i -mabi=ilp32`. Guests use `-O2` by default so their instruction
-counts are representative of optimized code. The optimization level can be
-changed at configure time, for example with
-`-DRISCV32_GUEST_OPTIMIZATION=-O0`.
+`-march=rv32i -mabi=ilp32`. Guests use `-O0` in a Debug build and `-O2` in a
+Release build. For other build types the default is `-O2`. The optimization
+level can always be overridden at configure time, for example with
+`-DRISCV32_GUEST_OPTIMIZATION=-Os`.
 
 No C library is needed. The small bare-metal runtime in `guest/runtime.S`
 currently supplies `__mulsi3`, the compiler helper for 32-bit multiplication.

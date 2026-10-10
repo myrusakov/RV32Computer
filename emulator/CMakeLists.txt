@@ -3,7 +3,15 @@ cmake_minimum_required(VERSION 3.20)
 project(riscv32-emulator VERSION 0.1.0 LANGUAGES CXX)
 
 option(RISCV32_EMULATOR_BUILD_TESTS "Build emulator tests" ON)
-set(RISCV32_GUEST_OPTIMIZATION "-O2" CACHE STRING "Optimization level for bare-metal RISC-V guests")
+if(NOT DEFINED RISCV32_GUEST_OPTIMIZATION)
+    if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+        set(RISCV32_GUEST_OPTIMIZATION_DEFAULT "-O0")
+    else()
+        set(RISCV32_GUEST_OPTIMIZATION_DEFAULT "-O2")
+    endif()
+    set(RISCV32_GUEST_OPTIMIZATION "${RISCV32_GUEST_OPTIMIZATION_DEFAULT}" CACHE STRING
+        "Optimization level for bare-metal RISC-V guests")
+endif()
 set_property(CACHE RISCV32_GUEST_OPTIMIZATION PROPERTY STRINGS -O0 -Og -O1 -O2 -O3 -Os -Oz)
 
 add_library(riscv32-core
