@@ -322,6 +322,21 @@ void printStatistics(const riscv32::Machine& machine, const Options& options, co
     std::cerr << " wall_seconds=" << wallSeconds << " wall_mips="
               << (wallSeconds > 0.0 ? static_cast<double>(stats.instructions) / wallSeconds / 1000000.0 : 0.0);
 
+    if (stats.blitterCommands != 0U)
+    {
+        std::cerr << "\nblitter_commands=" << stats.blitterCommands << " blitter_fill=" << stats.blitterFillCommands
+                  << " blitter_copy=" << stats.blitterCopyCommands
+                  << " blitter_transparent_copy=" << stats.blitterTransparentCopyCommands
+                  << " blitter_pixels_requested=" << stats.blitterPixelsRequested
+                  << " blitter_pixels_written=" << stats.blitterPixelsWritten
+                  << " blitter_pixels_skipped=" << stats.blitterPixelsSkipped
+                  << " blitter_bytes_read=" << stats.blitterBytesRead
+                  << " blitter_bytes_written=" << stats.blitterBytesWritten
+                  << " blitter_busy_cycles=" << stats.blitterCyclesBusy << std::fixed << std::setprecision(2)
+                  << " blitter_busy_percent=" << 100.0 * ratio(stats.blitterCyclesBusy, stats.cycles)
+                  << std::defaultfloat;
+    }
+
     if (stats.framesPresented != 0U)
     {
         std::cerr << "\nframes=" << stats.framesPresented << " frame_instructions_total=" << frameInstructions.total
@@ -368,7 +383,7 @@ bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machin
     const riscv32::Statistics& stats = machine.statistics();
     const SampleSummary frameInstructions = summarizeSamples(stats.frameInstructions);
     const SampleSummary frameCycles = summarizeSamples(stats.frameCycles);
-    output << std::setprecision(17) << "{\n  \"schema_version\": 2,\n  \"program\": ";
+    output << std::setprecision(17) << "{\n  \"schema_version\": 3,\n  \"program\": ";
     writeJsonString(output, options.elfPath);
     output << ",\n  \"configuration\": {\n    \"clock_hz\": " << options.clockHz
            << ",\n    \"ram_bytes\": " << options.ramSize << ",\n    \"max_instructions\": " << options.maxInstructions
@@ -424,6 +439,17 @@ bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machin
         << ",\n    \"framebuffer_writes\": " << stats.framebufferWrites
         << ",\n    \"framebuffer_read_bytes\": " << stats.framebufferReadBytes
         << ",\n    \"framebuffer_written_bytes\": " << stats.framebufferWrittenBytes
+        << "\n  },\n  \"blitter\": {\n    \"commands\": " << stats.blitterCommands
+        << ",\n    \"fill_commands\": " << stats.blitterFillCommands
+        << ",\n    \"copy_commands\": " << stats.blitterCopyCommands
+        << ",\n    \"transparent_copy_commands\": " << stats.blitterTransparentCopyCommands
+        << ",\n    \"pixels_requested\": " << stats.blitterPixelsRequested
+        << ",\n    \"pixels_written\": " << stats.blitterPixelsWritten
+        << ",\n    \"pixels_skipped\": " << stats.blitterPixelsSkipped
+        << ",\n    \"bytes_read\": " << stats.blitterBytesRead
+        << ",\n    \"bytes_written\": " << stats.blitterBytesWritten
+        << ",\n    \"busy_cycles\": " << stats.blitterCyclesBusy
+        << ",\n    \"busy_ratio\": " << ratio(stats.blitterCyclesBusy, stats.cycles)
         << "\n  },\n  \"input\": {\n    \"keyboard_events\": " << stats.keyboardEvents
         << ",\n    \"keyboard_events_dropped\": " << stats.keyboardEventsDropped
         << ",\n    \"mouse_events\": " << stats.mouseEvents

@@ -409,6 +409,84 @@ void testDisplay()
     CHECK(readOnlyDisplay.error().find("read-only display") != std::string::npos);
 }
 
+void testBlitter()
+{
+    riscv32::Machine fill(4096);
+    loadAndReset(fill, words({encodeS(4, 2, 1, 2), encodeS(12, 3, 1, 2), encodeS(16, 4, 1, 2), encodeS(20, 5, 1, 2),
+                              encodeS(24, 6, 1, 2), encodeS(32, 7, 1, 2), encodeI(36, 1, 2, 8, 0x03),
+                              encodeI(0, 0, 0, 0), encodeI(36, 1, 2, 9, 0x03), encodeI(36, 1, 2, 10, 0x03)}));
+    fill.setRegister(1, riscv32::BLITTER_BASE);
+    fill.setRegister(2, riscv32::FRAMEBUFFER_BASE);
+    fill.setRegister(3, riscv32::FRAMEBUFFER_STRIDE);
+    fill.setRegister(4, 2U);
+    fill.setRegister(5, 2U);
+    fill.setRegister(6, 0xabU);
+    fill.setRegister(7, riscv32::BLITTER_COMMAND_FILL);
+
+    for (int i = 0; i < 10; ++i)
+    {
+        CHECK(fill.step());
+    }
+
+    CHECK(fill.registerValue(8) == riscv32::BLITTER_STATUS_BUSY);
+    CHECK(fill.registerValue(9) == riscv32::BLITTER_STATUS_BUSY);
+    CHECK(fill.registerValue(10) == 0U);
+    CHECK(fill.framebuffer()[0] == 0xabU);
+    CHECK(fill.framebuffer()[1] == 0xabU);
+    CHECK(fill.framebuffer()[riscv32::FRAMEBUFFER_STRIDE] == 0xabU);
+    CHECK(fill.framebuffer()[riscv32::FRAMEBUFFER_STRIDE + 1U] == 0xabU);
+
+    const riscv32::Statistics& fillStats = fill.statistics();
+    CHECK(fillStats.blitterCommands == 1U);
+    CHECK(fillStats.blitterFillCommands == 1U);
+    CHECK(fillStats.blitterPixelsRequested == 4U);
+    CHECK(fillStats.blitterPixelsWritten == 4U);
+    CHECK(fillStats.blitterBytesRead == 0U);
+    CHECK(fillStats.blitterBytesWritten == 4U);
+    CHECK(fillStats.blitterCyclesBusy == 4U);
+    CHECK(fillStats.framebufferWrites == 4U);
+
+    riscv32::Machine transparentCopy(4096);
+    loadAndReset(transparentCopy,
+                 words({encodeS(0, 2, 1, 2), encodeS(4, 3, 1, 2), encodeS(8, 4, 1, 2), encodeS(12, 5, 1, 2),
+                        encodeS(16, 6, 1, 2), encodeS(20, 7, 1, 2), encodeS(28, 8, 1, 2), encodeS(32, 9, 1, 2),
+                        encodeI(0, 0, 0, 0), encodeI(0, 0, 0, 0), encodeI(0, 0, 0, 0), encodeI(0, 0, 0, 0),
+                        encodeI(0, 0, 0, 0), encodeI(0, 0, 0, 0), encodeI(0, 0, 0, 0), encodeI(36, 1, 2, 10, 0x03)}));
+    const std::vector<uint8_t> source = {0U, 2U, 3U, 0U};
+    CHECK(transparentCopy.loadImage(riscv32::RAM_BASE, source));
+    transparentCopy.setRegister(1, riscv32::BLITTER_BASE);
+    transparentCopy.setRegister(2, riscv32::RAM_BASE);
+    transparentCopy.setRegister(3, riscv32::FRAMEBUFFER_BASE + 100U);
+    transparentCopy.setRegister(4, 2U);
+    transparentCopy.setRegister(5, 2U);
+    transparentCopy.setRegister(6, 2U);
+    transparentCopy.setRegister(7, 2U);
+    transparentCopy.setRegister(8, 0U);
+    transparentCopy.setRegister(9, riscv32::BLITTER_COMMAND_COPY_TRANSPARENT);
+
+    for (int i = 0; i < 16; ++i)
+    {
+        CHECK(transparentCopy.step());
+    }
+
+    CHECK(transparentCopy.registerValue(10) == 0U);
+    CHECK(transparentCopy.framebuffer()[100] == 0U);
+    CHECK(transparentCopy.framebuffer()[101] == 2U);
+    CHECK(transparentCopy.framebuffer()[102] == 3U);
+    CHECK(transparentCopy.framebuffer()[103] == 0U);
+
+    const riscv32::Statistics& copyStats = transparentCopy.statistics();
+    CHECK(copyStats.blitterCommands == 1U);
+    CHECK(copyStats.blitterTransparentCopyCommands == 1U);
+    CHECK(copyStats.blitterPixelsRequested == 4U);
+    CHECK(copyStats.blitterPixelsWritten == 2U);
+    CHECK(copyStats.blitterPixelsSkipped == 2U);
+    CHECK(copyStats.blitterBytesRead == 4U);
+    CHECK(copyStats.blitterBytesWritten == 2U);
+    CHECK(copyStats.blitterCyclesBusy == 8U);
+    CHECK(copyStats.framebufferWrites == 2U);
+}
+
 void testInputController()
 {
     riscv32::Machine machine(4096);
@@ -549,6 +627,7 @@ int main()
     testInstructionStatistics();
     testTimer();
     testDisplay();
+    testBlitter();
     testInputController();
     testElfAndUartIntegration();
     testFaults();

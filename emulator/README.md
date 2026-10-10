@@ -16,6 +16,7 @@ Implemented in v0.1:
 - read-only virtual timer and clock information starting at `0x10001000`;
 - 640 x 480, 8-bit indexed framebuffer with a 256-color palette;
 - keyboard event queue and polled mouse state;
+- asynchronous rectangle fill, copy and transparent-copy blitter;
 - unlimited or any positive integer MHz pacing mode;
 - instruction, cycle, memory, branch and MMIO counters;
 - per-instruction RV32I/RV32M and per-frame profiling with console and JSON
@@ -42,6 +43,8 @@ the shared run configurations in the next menu:
 
 - `Hello RV32I`;
 - `Framebuffer RV32I`;
+- `Blitter CPU baseline`;
+- `Blitter accelerated`;
 - `Input RV32I`;
 - `Framebuffer RV32IM`.
 
@@ -115,6 +118,16 @@ cmake --build build --target riscv32-input-demo
 build/riscv32-emulator.exe build/guest/input-demo.elf --mhz 10 --stats --window
 ```
 
+The blitter benchmark has CPU-only and accelerated builds generated from the
+same source. They draw identical ten-frame scenes, so their guest instruction
+counts and estimated frame rates can be compared directly:
+
+```powershell
+cmake --build build --target riscv32-blitter-demo-cpu riscv32-blitter-demo
+build/riscv32-emulator.exe build/guest/blitter-demo-cpu.elf --mhz 10 --turbo --stats
+build/riscv32-emulator.exe build/guest/blitter-demo.elf --mhz 10 --turbo --stats
+```
+
 ## Command line
 
 ```text
@@ -139,8 +152,8 @@ run as fast as it can.
 
 `--stats` prints totals and the nonzero instruction mix. `--stats-json FILE`
 writes the complete profile, including zero-count instructions, configuration,
-virtual time, wall time, memory traffic and taken branches. The JSON option can
-be used with or without console statistics:
+virtual time, wall time, memory traffic, blitter activity and taken branches.
+The JSON option can be used with or without console statistics:
 
 ```powershell
 build/riscv32-emulator.exe build/guest/hello.elf --mhz unlimited --stats --stats-json hello-stats.json
@@ -202,6 +215,41 @@ contract without introducing an SDL dependency. On Windows, `--window` uses the
 native window system to show the same framebuffer live, with redraws limited to
 approximately 60 Hz. Closing the window stops a running guest cleanly. Window
 rendering adds host overhead, so omit `--window` for performance measurements.
+
+## Blitter
+
+The asynchronous 8-bit indexed-color blitter uses 32-bit MMIO registers:
+
+| Address | Access | Value |
+| --- | --- | --- |
+| `0x10005000` | read/write | source byte address |
+| `0x10005004` | read/write | destination byte address |
+| `0x10005008` | read/write | source row stride in bytes |
+| `0x1000500c` | read/write | destination row stride in bytes |
+| `0x10005010` | read/write | rectangle width in pixels |
+| `0x10005014` | read/write | rectangle height in pixels |
+| `0x10005018` | read/write | fill palette index in bits 0-7 |
+| `0x1000501c` | read/write | transparent palette index in bits 0-7 |
+| `0x10005020` | write | command: 1 fill, 2 copy, 3 transparent copy |
+| `0x10005024` | read | status: bit 0 is busy |
+
+Sources may be in ROM, RAM or the framebuffer. Destinations may be in RAM or
+the framebuffer. Width and height must be nonzero, each stride must be at least
+the width, and a driver must wait for idle before changing registers or issuing
+another command. Copies proceed from the top-left pixel in row-major order;
+overlapping source and destination rectangles do not have `memmove` semantics.
+
+The initial timing model performs one fill byte per virtual CPU cycle. Copy and
+transparent copy take two cycles per pixel: one source read and one destination
+phase. A transparent pixel still needs its read phase but skips the write. The
+CPU continues executing while the blitter is busy, and the simple demo polls
+the status register. This models an independent byte-wide blitter port; future
+bus-contention measurements may refine the timing.
+
+Statistics report command counts, requested/written/skipped pixels, transferred
+bytes, busy cycles and the percentage of CPU cycles during which the blitter
+was active. Blitter framebuffer traffic is also included in the general
+framebuffer counters, but not in CPU load/store counts.
 
 ## Keyboard and mouse
 

@@ -59,6 +59,20 @@ void Machine::reset(const uint32_t entryPoint)
     _lastFrameInstruction = 0;
     _lastFrameCycle = 0;
     _framePresentationPending = false;
+    _blitterSource = 0;
+    _blitterDestination = 0;
+    _blitterSourceStride = 0;
+    _blitterDestinationStride = 0;
+    _blitterWidth = 0;
+    _blitterHeight = 0;
+    _blitterColor = 0;
+    _blitterTransparentColor = 0;
+    _blitterActiveCommand = 0;
+    _blitterX = 0;
+    _blitterY = 0;
+    _blitterSourceLatch = 0;
+    _blitterCopyWritePhase = false;
+    _blitterBusy = false;
     _stopReason = StopReason::none;
     _error.clear();
 }
@@ -239,6 +253,171 @@ const std::string& Machine::error() const
 bool Machine::mExtensionEnabled() const
 {
     return _enableMExtension;
+}
+
+bool Machine::validBlitterRectangle(const uint32_t address, const uint32_t stride, const uint32_t width,
+                                    const uint32_t height, const bool writable) const
+{
+    if (width == 0U || height == 0U || stride < width)
+    {
+        return false;
+    }
+
+    const uint64_t rowOffset = static_cast<uint64_t>(height - 1U) * stride;
+    if (rowOffset > std::numeric_limits<uint64_t>::max() - address)
+    {
+        return false;
+    }
+    const uint64_t finalRow = static_cast<uint64_t>(address) + rowOffset;
+    if (width > std::numeric_limits<uint64_t>::max() - finalRow)
+    {
+        return false;
+    }
+    const uint64_t end = finalRow + width;
+
+    const auto within = [address, end](const uint32_t base, const uint64_t size)
+    { return address >= base && end <= static_cast<uint64_t>(base) + size; };
+    if (within(RAM_BASE, _ram.size()) || within(FRAMEBUFFER_BASE, FRAMEBUFFER_SIZE))
+    {
+        return true;
+    }
+    return !writable && within(ROM_BASE, ROM_SIZE);
+}
+
+uint8_t Machine::readBlitterByte(const uint32_t address)
+{
+    if (address >= ROM_BASE && address < ROM_BASE + ROM_SIZE)
+    {
+        return _rom[address - ROM_BASE];
+    }
+    if (address >= RAM_BASE && static_cast<uint64_t>(address) < static_cast<uint64_t>(RAM_BASE) + _ram.size())
+    {
+        return _ram[address - RAM_BASE];
+    }
+
+    ++_statistics.framebufferReads;
+    ++_statistics.framebufferReadBytes;
+    return _framebuffer[address - FRAMEBUFFER_BASE];
+}
+
+void Machine::writeBlitterByte(const uint32_t address, const uint8_t value)
+{
+    if (address >= RAM_BASE && static_cast<uint64_t>(address) < static_cast<uint64_t>(RAM_BASE) + _ram.size())
+    {
+        _ram[address - RAM_BASE] = value;
+        return;
+    }
+
+    ++_statistics.framebufferWrites;
+    ++_statistics.framebufferWrittenBytes;
+    _framebuffer[address - FRAMEBUFFER_BASE] = value;
+}
+
+bool Machine::startBlitter(const uint32_t command)
+{
+    if (_blitterBusy)
+    {
+        return fail("Blitter command issued while busy");
+    }
+    if (command != BLITTER_COMMAND_FILL && command != BLITTER_COMMAND_COPY &&
+        command != BLITTER_COMMAND_COPY_TRANSPARENT)
+    {
+        return fail("Unknown blitter command " + hexValue(command));
+    }
+    if (!validBlitterRectangle(_blitterDestination, _blitterDestinationStride, _blitterWidth, _blitterHeight, true))
+    {
+        return fail("Invalid blitter destination rectangle");
+    }
+    if (command != BLITTER_COMMAND_FILL &&
+        !validBlitterRectangle(_blitterSource, _blitterSourceStride, _blitterWidth, _blitterHeight, false))
+    {
+        return fail("Invalid blitter source rectangle");
+    }
+
+    _blitterActiveCommand = command;
+    _blitterX = 0U;
+    _blitterY = 0U;
+    _blitterSourceLatch = 0U;
+    _blitterCopyWritePhase = false;
+    _blitterBusy = true;
+    ++_statistics.blitterCommands;
+    _statistics.blitterPixelsRequested += static_cast<uint64_t>(_blitterWidth) * _blitterHeight;
+    if (command == BLITTER_COMMAND_FILL)
+    {
+        ++_statistics.blitterFillCommands;
+    }
+    else if (command == BLITTER_COMMAND_COPY)
+    {
+        ++_statistics.blitterCopyCommands;
+    }
+    else
+    {
+        ++_statistics.blitterTransparentCopyCommands;
+    }
+    return true;
+}
+
+void Machine::advanceBlitterPixel()
+{
+    ++_blitterX;
+    if (_blitterX < _blitterWidth)
+    {
+        return;
+    }
+
+    _blitterX = 0U;
+    ++_blitterY;
+    if (_blitterY == _blitterHeight)
+    {
+        _blitterBusy = false;
+        _blitterActiveCommand = 0U;
+        _blitterCopyWritePhase = false;
+    }
+}
+
+void Machine::tickBlitter()
+{
+    if (!_blitterBusy)
+    {
+        return;
+    }
+
+    ++_statistics.blitterCyclesBusy;
+    const uint32_t destination =
+        static_cast<uint32_t>(static_cast<uint64_t>(_blitterDestination) +
+                              static_cast<uint64_t>(_blitterY) * _blitterDestinationStride + _blitterX);
+    if (_blitterActiveCommand == BLITTER_COMMAND_FILL)
+    {
+        writeBlitterByte(destination, _blitterColor);
+        ++_statistics.blitterPixelsWritten;
+        ++_statistics.blitterBytesWritten;
+        advanceBlitterPixel();
+        return;
+    }
+
+    if (!_blitterCopyWritePhase)
+    {
+        const uint32_t source =
+            static_cast<uint32_t>(static_cast<uint64_t>(_blitterSource) +
+                                  static_cast<uint64_t>(_blitterY) * _blitterSourceStride + _blitterX);
+        _blitterSourceLatch = readBlitterByte(source);
+        ++_statistics.blitterBytesRead;
+        _blitterCopyWritePhase = true;
+        return;
+    }
+
+    if (_blitterActiveCommand == BLITTER_COMMAND_COPY_TRANSPARENT && _blitterSourceLatch == _blitterTransparentColor)
+    {
+        ++_statistics.blitterPixelsSkipped;
+    }
+    else
+    {
+        writeBlitterByte(destination, _blitterSourceLatch);
+        ++_statistics.blitterPixelsWritten;
+        ++_statistics.blitterBytesWritten;
+    }
+    _blitterCopyWritePhase = false;
+    advanceBlitterPixel();
 }
 
 uint64_t Machine::virtualMicroseconds() const
@@ -452,6 +631,51 @@ bool Machine::readMemory(const uint32_t address, const unsigned width, uint32_t&
         return true;
     }
 
+    if (!instructionFetch && address >= BLITTER_BASE && address < BLITTER_END)
+    {
+        if (width != 4U)
+        {
+            return fail("Blitter registers require 32-bit reads");
+        }
+        ++_statistics.mmioReads;
+        switch (address)
+        {
+        case BLITTER_SOURCE:
+            value = _blitterSource;
+            break;
+        case BLITTER_DESTINATION:
+            value = _blitterDestination;
+            break;
+        case BLITTER_SOURCE_STRIDE:
+            value = _blitterSourceStride;
+            break;
+        case BLITTER_DESTINATION_STRIDE:
+            value = _blitterDestinationStride;
+            break;
+        case BLITTER_WIDTH:
+            value = _blitterWidth;
+            break;
+        case BLITTER_HEIGHT:
+            value = _blitterHeight;
+            break;
+        case BLITTER_COLOR:
+            value = _blitterColor;
+            break;
+        case BLITTER_TRANSPARENT_COLOR:
+            value = _blitterTransparentColor;
+            break;
+        case BLITTER_COMMAND:
+            value = _blitterActiveCommand;
+            break;
+        case BLITTER_STATUS:
+            value = _blitterBusy ? BLITTER_STATUS_BUSY : 0U;
+            break;
+        default:
+            return fail("Read from unknown blitter register " + hexValue(address));
+        }
+        return true;
+    }
+
     return fail("Read from unmapped address " + hexValue(address));
 }
 
@@ -547,6 +771,55 @@ bool Machine::writeMemory(const uint32_t address, const unsigned width, const ui
     if (address >= INPUT_BASE && address < INPUT_END)
     {
         return fail("Write to read-only input register at " + hexValue(address));
+    }
+
+    if (address >= BLITTER_BASE && address < BLITTER_END)
+    {
+        if (width != 4U)
+        {
+            return fail("Blitter registers require 32-bit writes");
+        }
+        if (address == BLITTER_STATUS)
+        {
+            return fail("Write to read-only blitter status register");
+        }
+        if (_blitterBusy && address != BLITTER_COMMAND)
+        {
+            return fail("Blitter register write while busy");
+        }
+
+        ++_statistics.mmioWrites;
+        switch (address)
+        {
+        case BLITTER_SOURCE:
+            _blitterSource = value;
+            return true;
+        case BLITTER_DESTINATION:
+            _blitterDestination = value;
+            return true;
+        case BLITTER_SOURCE_STRIDE:
+            _blitterSourceStride = value;
+            return true;
+        case BLITTER_DESTINATION_STRIDE:
+            _blitterDestinationStride = value;
+            return true;
+        case BLITTER_WIDTH:
+            _blitterWidth = value;
+            return true;
+        case BLITTER_HEIGHT:
+            _blitterHeight = value;
+            return true;
+        case BLITTER_COLOR:
+            _blitterColor = static_cast<uint8_t>(value);
+            return true;
+        case BLITTER_TRANSPARENT_COLOR:
+            _blitterTransparentColor = static_cast<uint8_t>(value);
+            return true;
+        case BLITTER_COMMAND:
+            return startBlitter(value);
+        default:
+            return fail("Write to unknown blitter register " + hexValue(address));
+        }
     }
 
     if (address >= ROM_BASE && end <= static_cast<uint64_t>(ROM_BASE) + ROM_SIZE)
@@ -1086,6 +1359,7 @@ bool Machine::step()
     ++_statistics.instructionCounts[static_cast<std::size_t>(instructionKind)];
     ++_statistics.instructions;
     ++_statistics.cycles;
+    tickBlitter();
     if (succeeded && _framePresentationPending)
     {
         _statistics.frameInstructions.push_back(_statistics.instructions - _lastFrameInstruction);

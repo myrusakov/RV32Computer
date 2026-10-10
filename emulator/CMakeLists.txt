@@ -70,6 +70,7 @@ if(RISCV_GUEST_COMPILER)
                 ${RISCV32_GUEST_OPTIMIZATION}
                 -ffreestanding -fno-pic -fno-pie -nostdlib
                 -ffunction-sections -fdata-sections
+                ${ARGN}
                 -Wl,--gc-sections -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/guest/${output_name}.map
                 -T ${CMAKE_CURRENT_SOURCE_DIR}/guest/linker.ld
                 ${CMAKE_CURRENT_SOURCE_DIR}/guest/start.S
@@ -84,6 +85,8 @@ if(RISCV_GUEST_COMPILER)
 
     riscv32_add_guest(riscv32-hello hello guest/main.c rv32i)
     riscv32_add_guest(riscv32-framebuffer-demo framebuffer-demo guest/framebuffer_demo.c rv32i)
+    riscv32_add_guest(riscv32-blitter-demo-cpu blitter-demo-cpu guest/blitter_demo.c rv32i)
+    riscv32_add_guest(riscv32-blitter-demo blitter-demo guest/blitter_demo.c rv32i -DUSE_BLITTER=1)
     riscv32_add_guest(riscv32-input-demo input-demo guest/input_demo.c rv32i)
     riscv32_add_guest(riscv32-runtime-test runtime-test guest/runtime_test.c rv32i)
 
@@ -104,7 +107,7 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
     add_test(NAME riscv32-tests COMMAND riscv32-tests)
 
     if(TARGET riscv32-runtime-test)
-        add_dependencies(riscv32-tests riscv32-runtime-test)
+        add_dependencies(riscv32-tests riscv32-runtime-test riscv32-blitter-demo)
         add_test(
             NAME riscv32-runtime-test
             COMMAND riscv32-emulator
@@ -114,6 +117,18 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
         )
         set_tests_properties(riscv32-runtime-test PROPERTIES
             PASS_REGULAR_EXPRESSION "RV32I runtime multiplication OK"
+            TIMEOUT 5
+        )
+        add_test(
+            NAME riscv32-blitter-demo
+            COMMAND riscv32-emulator
+                ${CMAKE_CURRENT_BINARY_DIR}/guest/blitter-demo.elf
+                --mhz unlimited
+                --max-frames 2
+                --stats
+        )
+        set_tests_properties(riscv32-blitter-demo PROPERTIES
+            PASS_REGULAR_EXPRESSION "blitter_commands=6"
             TIMEOUT 5
         )
     endif()
@@ -132,6 +147,7 @@ if(CLANG_FORMAT_EXECUTABLE)
         tests/test_main.cpp
         guest/main.c
         guest/framebuffer_demo.c
+        guest/blitter_demo.c
         guest/input_demo.c
         guest/runtime_test.c
     )
