@@ -9,6 +9,8 @@ current emulator contract.
 
 - RISC-V RV32I, little-endian.
 - Machine mode, no MMU.
+- Bare-metal guest runtime implements compiler arithmetic helpers in RV32I
+  software; optimized guest builds therefore remain valid for the base ISA.
 - Optional RV32M support for comparison with software multiplication/division.
 
 ## Memory

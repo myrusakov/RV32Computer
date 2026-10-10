@@ -43,8 +43,25 @@ build/riscv32-emulator.exe build/guest/hello.elf --mhz 10 --stats
 ```
 
 The compiler must support the `riscv32-unknown-elf` target and
-`-march=rv32i -mabi=ilp32`. No C library is needed. The guest writes directly
-to the UART MMIO register and ends with `EBREAK`.
+`-march=rv32i -mabi=ilp32`. Guests use `-O2` by default so their instruction
+counts are representative of optimized code. The optimization level can be
+changed at configure time, for example with
+`-DRISCV32_GUEST_OPTIMIZATION=-O0`.
+
+No C library is needed. The small bare-metal runtime in `guest/runtime.S`
+currently supplies `__mulsi3`, the compiler helper for 32-bit multiplication.
+It uses only RV32I shifts and additions, so optimized guests do not silently
+depend on the optional M extension. RV32M remains a separate comparison mode
+enabled explicitly with `--enable-m` for ELF files built with `-march=rv32im`.
+The guest writes directly to the UART MMIO register and ends with `EBREAK`.
+
+The framebuffer demo has a separate RV32IM build for an instruction-count
+comparison. It is never used by the default RV32I target:
+
+```powershell
+cmake --build build --target riscv32-framebuffer-demo-m
+build/riscv32-emulator.exe build/guest/framebuffer-demo-m.elf --mhz unlimited --enable-m --stats
+```
 
 The framebuffer demo fills the palette and draws a gradient. Run it in turbo
 mode and save the final frame as a binary PPM image:
