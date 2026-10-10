@@ -29,7 +29,8 @@ constexpr uint32_t DISPLAY_STRIDE_REGISTER = DISPLAY_BASE + 8U;
 constexpr uint32_t DISPLAY_FORMAT_REGISTER = DISPLAY_BASE + 12U;
 constexpr uint32_t DISPLAY_FRAMEBUFFER_BASE_REGISTER = DISPLAY_BASE + 16U;
 constexpr uint32_t DISPLAY_PALETTE_BASE_REGISTER = DISPLAY_BASE + 20U;
-constexpr uint32_t DISPLAY_END = DISPLAY_BASE + 24U;
+constexpr uint32_t DISPLAY_PRESENT_REGISTER = DISPLAY_BASE + 24U;
+constexpr uint32_t DISPLAY_END = DISPLAY_BASE + 28U;
 constexpr uint32_t PALETTE_BASE = 0x10003000U;
 constexpr std::size_t PALETTE_ENTRY_COUNT = 256U;
 constexpr std::size_t PALETTE_SIZE = PALETTE_ENTRY_COUNT * sizeof(uint32_t);
@@ -147,6 +148,9 @@ struct Statistics
     uint64_t framebufferWrites = 0;
     uint64_t framebufferReadBytes = 0;
     uint64_t framebufferWrittenBytes = 0;
+    uint64_t framesPresented = 0;
+    std::vector<uint64_t> frameInstructions;
+    std::vector<uint64_t> frameCycles;
     uint64_t keyboardEvents = 0;
     uint64_t keyboardEventsDropped = 0;
     uint64_t mouseEvents = 0;
@@ -215,5 +219,8 @@ class Machine
     std::string _error;
     bool _enableMExtension = false;
     uint64_t _clockHz = 0;
+    uint64_t _lastFrameInstruction = 0;
+    uint64_t _lastFrameCycle = 0;
+    bool _framePresentationPending = false;
 };
 } // namespace riscv32

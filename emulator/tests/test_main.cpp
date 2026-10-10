@@ -363,13 +363,14 @@ void testDisplay()
     riscv32::Machine machine(4096);
     loadAndReset(machine, words({encodeI(0, 1, 2, 3, 0x03), encodeI(4, 1, 2, 4, 0x03), encodeI(8, 1, 2, 7, 0x03),
                                  encodeI(12, 1, 2, 8, 0x03), encodeI(16, 1, 2, 9, 0x03), encodeI(20, 1, 2, 10, 0x03),
-                                 encodeS(0, 2, 5, 2), encodeS(0, 2, 6, 0), encodeI(0, 6, 4, 11, 0x03)}));
+                                 encodeS(0, 2, 5, 2), encodeS(0, 2, 6, 0), encodeI(0, 6, 4, 11, 0x03),
+                                 encodeS(24, 2, 1, 2), encodeI(1, 0, 0, 12), encodeS(24, 2, 1, 2)}));
     machine.setRegister(1, riscv32::DISPLAY_BASE);
     machine.setRegister(2, 0x00112233U);
     machine.setRegister(5, riscv32::PALETTE_BASE + 4U);
     machine.setRegister(6, riscv32::FRAMEBUFFER_BASE);
 
-    for (int i = 0; i < 9; ++i)
+    for (int i = 0; i < 12; ++i)
     {
         CHECK(machine.step());
     }
@@ -386,13 +387,20 @@ void testDisplay()
 
     const riscv32::Statistics& stats = machine.statistics();
     CHECK(stats.loads == 7U);
-    CHECK(stats.stores == 2U);
+    CHECK(stats.stores == 4U);
     CHECK(stats.mmioReads == 7U);
-    CHECK(stats.mmioWrites == 2U);
+    CHECK(stats.mmioWrites == 4U);
     CHECK(stats.framebufferReads == 1U);
     CHECK(stats.framebufferWrites == 1U);
     CHECK(stats.framebufferReadBytes == 1U);
     CHECK(stats.framebufferWrittenBytes == 1U);
+    CHECK(stats.framesPresented == 2U);
+    CHECK(stats.frameInstructions.size() == 2U);
+    CHECK(stats.frameInstructions[0] == 10U);
+    CHECK(stats.frameInstructions[1] == 2U);
+    CHECK(stats.frameCycles.size() == 2U);
+    CHECK(stats.frameCycles[0] == 10U);
+    CHECK(stats.frameCycles[1] == 2U);
 
     riscv32::Machine readOnlyDisplay(4096);
     loadAndReset(readOnlyDisplay, words({encodeS(0, 2, 1, 2)}));

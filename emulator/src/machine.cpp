@@ -56,6 +56,9 @@ void Machine::reset(const uint32_t entryPoint)
     _mouseButtons = 0;
     _mouseWheel = 0;
     _mouseSequence = 0;
+    _lastFrameInstruction = 0;
+    _lastFrameCycle = 0;
+    _framePresentationPending = false;
     _stopReason = StopReason::none;
     _error.clear();
 }
@@ -484,6 +487,13 @@ bool Machine::writeMemory(const uint32_t address, const unsigned width, const ui
     if (address >= TIMER_BASE && address < TIMER_END)
     {
         return fail("Write to read-only timer register at " + hexValue(address));
+    }
+
+    if (width == 4U && address == DISPLAY_PRESENT_REGISTER)
+    {
+        ++_statistics.mmioWrites;
+        _framePresentationPending = true;
+        return true;
     }
 
     if (address >= DISPLAY_BASE && address < DISPLAY_END)
@@ -1076,6 +1086,15 @@ bool Machine::step()
     ++_statistics.instructionCounts[static_cast<std::size_t>(instructionKind)];
     ++_statistics.instructions;
     ++_statistics.cycles;
+    if (succeeded && _framePresentationPending)
+    {
+        _statistics.frameInstructions.push_back(_statistics.instructions - _lastFrameInstruction);
+        _statistics.frameCycles.push_back(_statistics.cycles - _lastFrameCycle);
+        _lastFrameInstruction = _statistics.instructions;
+        _lastFrameCycle = _statistics.cycles;
+        ++_statistics.framesPresented;
+        _framePresentationPending = false;
+    }
     return succeeded;
 }
 } // namespace riscv32

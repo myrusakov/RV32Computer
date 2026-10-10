@@ -18,7 +18,8 @@ Implemented in v0.1:
 - keyboard event queue and polled mouse state;
 - unlimited or any positive integer MHz pacing mode;
 - instruction, cycle, memory, branch and MMIO counters;
-- per-instruction RV32I/RV32M profiling with console and JSON reports.
+- per-instruction RV32I/RV32M and per-frame profiling with console and JSON
+  reports.
 
 The current timing model charges one virtual cycle per instruction. The counters
 and clock limiter are already separated from wall time so instruction- and
@@ -121,6 +122,7 @@ riscv32-emulator <program.elf>
   [--mhz N|unlimited]
   [--ram-mib N]
   [--max-instructions N]
+  [--max-frames N]
   [--enable-m]
   [--stats]
   [--stats-json FILE]
@@ -143,6 +145,13 @@ be used with or without console statistics:
 ```powershell
 build/riscv32-emulator.exe build/guest/hello.elf --mhz unlimited --stats --stats-json hello-stats.json
 ```
+
+When a guest writes the display-present register, the emulator records a
+completed frame. Statistics then include total, average, minimum, 95th
+percentile and maximum instructions and cycles per frame, plus estimated FPS at
+5, 10, 25 and 50 MHz. `--max-frames N` stops successfully after `N` complete
+frames, which makes repeatable automated benchmarks possible. Startup work
+before the first present is included in the first frame.
 
 ## Virtual timer
 
@@ -176,11 +185,16 @@ is exposed as read-only 32-bit registers:
 | `0x1000200c` | format: 1 (`INDEXED8`) |
 | `0x10002010` | framebuffer base: `0x20000000` |
 | `0x10002014` | palette base: `0x10003000` |
+| `0x10002018` | write-only frame-present notification |
 
 The framebuffer occupies 307,200 bytes starting at `0x20000000`. Each byte is
 an index into the 256-entry palette. Palette entries are writable 32-bit
 `0x00RRGGBB` values starting at `0x10003000`. Byte, half-word and word accesses
 are supported for the framebuffer and palette.
+
+Writing any 32-bit value to the frame-present register tells the emulator that
+the guest has finished a logical frame. It does not copy framebuffer memory;
+it marks a measurement boundary and requests an immediate window redraw.
 
 `--framebuffer-dump FILE` converts the final indexed frame to a binary PPM
 (`P6`) image. This is intentionally headless: it tests the guest-visible video

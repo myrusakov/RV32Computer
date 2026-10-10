@@ -2,6 +2,7 @@
 #include "riscv32/elf_loader.h"
 #include "riscv32/machine.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <exception>
@@ -66,6 +67,7 @@ struct Options
     std::string elfPath;
     uint64_t clockHz = 0;
     uint64_t maxInstructions = std::numeric_limits<uint64_t>::max();
+    uint64_t maxFrames = std::numeric_limits<uint64_t>::max();
     std::size_t ramSize = riscv32::DEFAULT_RAM_SIZE;
     bool enableM = false;
     bool printStats = false;
@@ -79,7 +81,7 @@ void printUsage(const char* executable)
 {
     std::cerr << "Usage: " << executable
               << " <program.elf> [--mhz N|unlimited] [--ram-mib N] [--max-instructions N] [--enable-m] [--stats]"
-                 " [--stats-json FILE] [--framebuffer-dump FILE] [--window] [--turbo]\n";
+                 " [--max-frames N] [--stats-json FILE] [--framebuffer-dump FILE] [--window] [--turbo]\n";
 }
 
 bool parseUnsigned(const std::string& text, uint64_t& value)
@@ -172,6 +174,13 @@ bool parseOptions(const int argc, char** argv, Options& options)
                 return false;
             }
         }
+        else if (argument == "--max-frames" && i + 1 < argc)
+        {
+            if (!parseUnsigned(argv[++i], options.maxFrames) || options.maxFrames == 0U)
+            {
+                return false;
+            }
+        }
         else
         {
             return false;
@@ -199,6 +208,47 @@ const char* stopReasonName(const riscv32::StopReason reason)
 double ratio(const uint64_t numerator, const uint64_t denominator)
 {
     return denominator == 0U ? 0.0 : static_cast<double>(numerator) / static_cast<double>(denominator);
+}
+
+struct SampleSummary
+{
+    uint64_t total = 0;
+    uint64_t minimum = 0;
+    uint64_t percentile95 = 0;
+    uint64_t maximum = 0;
+    double average = 0.0;
+};
+
+SampleSummary summarizeSamples(const std::vector<uint64_t>& samples)
+{
+    SampleSummary summary;
+    if (samples.empty())
+    {
+        return summary;
+    }
+
+    summary.minimum = samples.front();
+    summary.maximum = samples.front();
+    for (const uint64_t sample : samples)
+    {
+        summary.total += sample;
+        summary.minimum = std::min(summary.minimum, sample);
+        summary.maximum = std::max(summary.maximum, sample);
+    }
+    summary.average = ratio(summary.total, samples.size());
+
+    std::vector<uint64_t> ordered = samples;
+    std::sort(ordered.begin(), ordered.end());
+    const std::size_t percentileRank = (ordered.size() * 95U + 99U) / 100U;
+    summary.percentile95 = ordered[percentileRank - 1U];
+    return summary;
+}
+
+double estimatedFramesPerSecond(const uint64_t clockHz, const SampleSummary& cycles, const uint64_t frameCount)
+{
+    return cycles.total == 0U
+               ? 0.0
+               : static_cast<double>(clockHz) * static_cast<double>(frameCount) / static_cast<double>(cycles.total);
 }
 
 void writeJsonString(std::ostream& output, const std::string& value)
@@ -250,6 +300,8 @@ void printStatistics(const riscv32::Machine& machine, const Options& options, co
 {
     const riscv32::Statistics& stats = machine.statistics();
     const double virtualSeconds = options.clockHz == 0U ? 0.0 : ratio(stats.cycles, options.clockHz);
+    const SampleSummary frameInstructions = summarizeSamples(stats.frameInstructions);
+    const SampleSummary frameCycles = summarizeSamples(stats.frameCycles);
 
     std::cerr << "\nstop=" << stopReason << " pc=0x" << std::hex << std::setw(8) << std::setfill('0')
               << machine.programCounter() << std::dec << std::setfill(' ') << "\n"
@@ -268,8 +320,25 @@ void printStatistics(const riscv32::Machine& machine, const Options& options, co
         std::cerr << " virtual_seconds=" << virtualSeconds;
     }
     std::cerr << " wall_seconds=" << wallSeconds << " wall_mips="
-              << (wallSeconds > 0.0 ? static_cast<double>(stats.instructions) / wallSeconds / 1000000.0 : 0.0)
-              << "\ninstruction_mix:\n";
+              << (wallSeconds > 0.0 ? static_cast<double>(stats.instructions) / wallSeconds / 1000000.0 : 0.0);
+
+    if (stats.framesPresented != 0U)
+    {
+        std::cerr << "\nframes=" << stats.framesPresented << " frame_instructions_total=" << frameInstructions.total
+                  << std::fixed << std::setprecision(2) << " frame_instructions_avg=" << frameInstructions.average
+                  << " frame_instructions_min=" << frameInstructions.minimum
+                  << " frame_instructions_p95=" << frameInstructions.percentile95
+                  << " frame_instructions_max=" << frameInstructions.maximum
+                  << " frame_cycles_total=" << frameCycles.total << " frame_cycles_avg=" << frameCycles.average
+                  << " frame_cycles_min=" << frameCycles.minimum << " frame_cycles_p95=" << frameCycles.percentile95
+                  << " frame_cycles_max=" << frameCycles.maximum << "\nestimated_fps: 5MHz="
+                  << estimatedFramesPerSecond(5U * HERTZ_PER_MHZ, frameCycles, stats.framesPresented)
+                  << " 10MHz=" << estimatedFramesPerSecond(10U * HERTZ_PER_MHZ, frameCycles, stats.framesPresented)
+                  << " 25MHz=" << estimatedFramesPerSecond(25U * HERTZ_PER_MHZ, frameCycles, stats.framesPresented)
+                  << " 50MHz=" << estimatedFramesPerSecond(50U * HERTZ_PER_MHZ, frameCycles, stats.framesPresented)
+                  << std::defaultfloat;
+    }
+    std::cerr << "\ninstruction_mix:\n";
 
     for (std::size_t i = 0; i < stats.instructionCounts.size(); ++i)
     {
@@ -297,11 +366,22 @@ bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machin
     }
 
     const riscv32::Statistics& stats = machine.statistics();
-    output << std::setprecision(17) << "{\n  \"schema_version\": 1,\n  \"program\": ";
+    const SampleSummary frameInstructions = summarizeSamples(stats.frameInstructions);
+    const SampleSummary frameCycles = summarizeSamples(stats.frameCycles);
+    output << std::setprecision(17) << "{\n  \"schema_version\": 2,\n  \"program\": ";
     writeJsonString(output, options.elfPath);
     output << ",\n  \"configuration\": {\n    \"clock_hz\": " << options.clockHz
            << ",\n    \"ram_bytes\": " << options.ramSize << ",\n    \"max_instructions\": " << options.maxInstructions
-           << ",\n    \"m_extension\": " << (options.enableM ? "true" : "false")
+           << ",\n    \"max_frames\": ";
+    if (options.maxFrames == std::numeric_limits<uint64_t>::max())
+    {
+        output << "null";
+    }
+    else
+    {
+        output << options.maxFrames;
+    }
+    output << ",\n    \"m_extension\": " << (options.enableM ? "true" : "false")
            << ",\n    \"turbo\": " << (options.turbo ? "true" : "false")
            << ",\n    \"window\": " << (options.showWindow ? "true" : "false")
            << ",\n    \"realtime_pacing\": " << (options.clockHz != 0U && !options.turbo ? "true" : "false")
@@ -320,23 +400,37 @@ bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machin
     {
         output << ratio(stats.cycles, options.clockHz);
     }
-    output << ",\n    \"wall_seconds\": " << wallSeconds << ",\n    \"wall_mips\": "
-           << (wallSeconds > 0.0 ? static_cast<double>(stats.instructions) / wallSeconds / 1000000.0 : 0.0)
-           << "\n  },\n  \"memory\": {\n    \"instruction_fetches\": " << stats.instructionFetches
-           << ",\n    \"loads\": " << stats.loads << ",\n    \"stores\": " << stats.stores
-           << ",\n    \"mmio_reads\": " << stats.mmioReads << ",\n    \"mmio_writes\": " << stats.mmioWrites
-           << ",\n    \"framebuffer_reads\": " << stats.framebufferReads
-           << ",\n    \"framebuffer_writes\": " << stats.framebufferWrites
-           << ",\n    \"framebuffer_read_bytes\": " << stats.framebufferReadBytes
-           << ",\n    \"framebuffer_written_bytes\": " << stats.framebufferWrittenBytes
-           << "\n  },\n  \"input\": {\n    \"keyboard_events\": " << stats.keyboardEvents
-           << ",\n    \"keyboard_events_dropped\": " << stats.keyboardEventsDropped
-           << ",\n    \"mouse_events\": " << stats.mouseEvents
-           << "\n  },\n  \"branches\": {\n    \"total\": " << stats.branches
-           << ",\n    \"taken\": " << stats.branchesTaken
-           << ",\n    \"not_taken\": " << stats.branches - stats.branchesTaken
-           << ",\n    \"taken_ratio\": " << ratio(stats.branchesTaken, stats.branches)
-           << "\n  },\n  \"instruction_counts\": {\n";
+    output
+        << ",\n    \"wall_seconds\": " << wallSeconds << ",\n    \"wall_mips\": "
+        << (wallSeconds > 0.0 ? static_cast<double>(stats.instructions) / wallSeconds / 1000000.0 : 0.0)
+        << "\n  },\n  \"frames\": {\n    \"presented\": " << stats.framesPresented
+        << ",\n    \"instructions\": {\n      \"total\": " << frameInstructions.total
+        << ",\n      \"average\": " << frameInstructions.average
+        << ",\n      \"minimum\": " << frameInstructions.minimum
+        << ",\n      \"p95\": " << frameInstructions.percentile95
+        << ",\n      \"maximum\": " << frameInstructions.maximum
+        << "\n    },\n    \"cycles\": {\n      \"total\": " << frameCycles.total
+        << ",\n      \"average\": " << frameCycles.average << ",\n      \"minimum\": " << frameCycles.minimum
+        << ",\n      \"p95\": " << frameCycles.percentile95 << ",\n      \"maximum\": " << frameCycles.maximum
+        << "\n    },\n    \"estimated_fps\": {\n      \"5_mhz\": "
+        << estimatedFramesPerSecond(5U * HERTZ_PER_MHZ, frameCycles, stats.framesPresented)
+        << ",\n      \"10_mhz\": " << estimatedFramesPerSecond(10U * HERTZ_PER_MHZ, frameCycles, stats.framesPresented)
+        << ",\n      \"25_mhz\": " << estimatedFramesPerSecond(25U * HERTZ_PER_MHZ, frameCycles, stats.framesPresented)
+        << ",\n      \"50_mhz\": " << estimatedFramesPerSecond(50U * HERTZ_PER_MHZ, frameCycles, stats.framesPresented)
+        << "\n    }\n  },\n  \"memory\": {\n    \"instruction_fetches\": " << stats.instructionFetches
+        << ",\n    \"loads\": " << stats.loads << ",\n    \"stores\": " << stats.stores
+        << ",\n    \"mmio_reads\": " << stats.mmioReads << ",\n    \"mmio_writes\": " << stats.mmioWrites
+        << ",\n    \"framebuffer_reads\": " << stats.framebufferReads
+        << ",\n    \"framebuffer_writes\": " << stats.framebufferWrites
+        << ",\n    \"framebuffer_read_bytes\": " << stats.framebufferReadBytes
+        << ",\n    \"framebuffer_written_bytes\": " << stats.framebufferWrittenBytes
+        << "\n  },\n  \"input\": {\n    \"keyboard_events\": " << stats.keyboardEvents
+        << ",\n    \"keyboard_events_dropped\": " << stats.keyboardEventsDropped
+        << ",\n    \"mouse_events\": " << stats.mouseEvents
+        << "\n  },\n  \"branches\": {\n    \"total\": " << stats.branches << ",\n    \"taken\": " << stats.branchesTaken
+        << ",\n    \"not_taken\": " << stats.branches - stats.branchesTaken
+        << ",\n    \"taken_ratio\": " << ratio(stats.branchesTaken, stats.branches)
+        << "\n  },\n  \"instruction_counts\": {\n";
 
     for (std::size_t i = 0; i < stats.instructionCounts.size(); ++i)
     {
@@ -469,14 +563,22 @@ int main(const int argc, char** argv)
     const ClockResolutionGuard clockResolution(pacingClockHz != 0U);
     const auto start = std::chrono::steady_clock::now();
     uint64_t executed = 0;
-    while (!stoppedByWindow && executed < options.maxInstructions && machine.step())
+    uint64_t displayedFrames = machine.statistics().framesPresented;
+    while (!stoppedByWindow && executed < options.maxInstructions &&
+           machine.statistics().framesPresented < options.maxFrames && machine.step())
     {
         ++executed;
-        if (windowOpen && executed % PACING_BATCH_INSTRUCTIONS == 0U && !displayWindow.update(machine))
+        const bool framePresented = machine.statistics().framesPresented != displayedFrames;
+        if (windowOpen && (framePresented || executed % PACING_BATCH_INSTRUCTIONS == 0U) &&
+            !displayWindow.update(machine, framePresented))
         {
             windowOpen = false;
             stoppedByWindow = true;
             break;
+        }
+        if (framePresented)
+        {
+            displayedFrames = machine.statistics().framesPresented;
         }
         if (pacingClockHz != 0U && executed % PACING_BATCH_INSTRUCTIONS == 0U)
         {
@@ -497,7 +599,11 @@ int main(const int argc, char** argv)
     }
 
     const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    const char* effectiveStopReason = stoppedByWindow ? "window closed" : stopReasonName(machine.stopReason());
+    const bool stoppedByFrameLimit = !stoppedByWindow && machine.stopReason() == riscv32::StopReason::none &&
+                                     machine.statistics().framesPresented >= options.maxFrames;
+    const char* effectiveStopReason = stoppedByWindow       ? "window closed"
+                                      : stoppedByFrameLimit ? "frame limit"
+                                                            : stopReasonName(machine.stopReason());
     if (options.printStats)
     {
         printStatistics(machine, options, elapsed, effectiveStopReason);
@@ -533,7 +639,7 @@ int main(const int argc, char** argv)
         std::cerr << "Emulator fault: " << machine.error() << '\n';
         exitCode = 2;
     }
-    else if (machine.stopReason() == riscv32::StopReason::none)
+    else if (machine.stopReason() == riscv32::StopReason::none && !stoppedByFrameLimit)
     {
         std::cerr << "Instruction limit reached\n";
         exitCode = 3;

@@ -6,6 +6,7 @@
 #define DISPLAY_STRIDE (*(volatile const uint32_t*)0x10002008u)
 #define DISPLAY_FRAMEBUFFER_BASE (*(volatile const uint32_t*)0x10002010u)
 #define DISPLAY_PALETTE_BASE (*(volatile const uint32_t*)0x10002014u)
+#define DISPLAY_PRESENT (*(volatile uint32_t*)0x10002018u)
 #define KEYBOARD_STATUS (*(volatile const uint32_t*)0x10004000u)
 #define KEYBOARD_EVENT (*(volatile const uint32_t*)0x10004004u)
 #define MOUSE_X (*(volatile const uint32_t*)0x10004008u)
@@ -62,11 +63,13 @@ int main(void)
     }
 
     uart_puts("Input demo: move and click the mouse, press Escape to exit\n");
+    DISPLAY_PRESENT = 0u;
     uint32_t previousMouseSequence = 0xffffffffu;
     volatile uint8_t* previousCursor = framebuffer;
 
     for (;;)
     {
+        uint32_t frameChanged = 0u;
         while ((KEYBOARD_STATUS & KEYBOARD_COUNT_MASK) != 0u)
         {
             const uint32_t event = KEYBOARD_EVENT;
@@ -80,6 +83,7 @@ int main(void)
                 }
                 palette[1] = 0x00100020u | ((code << 17u) & 0x00e00000u) | ((code << 8u) & 0x0000e000u) |
                              ((code << 1u) & 0x000000e0u);
+                frameChanged = 1u;
             }
         }
 
@@ -95,6 +99,11 @@ int main(void)
             *cursor = buttons != 0u ? 3u : (wheel & 1u) != 0u ? 0u : 2u;
             previousCursor = cursor;
             previousMouseSequence = mouseSequence;
+            frameChanged = 1u;
+        }
+        if (frameChanged != 0u)
+        {
+            DISPLAY_PRESENT = mouseSequence;
         }
     }
 }
