@@ -67,6 +67,7 @@ struct Options
     std::size_t ramSize = riscv32::DEFAULT_RAM_SIZE;
     bool enableM = false;
     bool printStats = false;
+    bool turbo = false;
     std::string statsJsonPath;
 };
 
@@ -74,7 +75,7 @@ void printUsage(const char* executable)
 {
     std::cerr << "Usage: " << executable
               << " <program.elf> [--mhz N|unlimited] [--ram-mib N] [--max-instructions N] [--enable-m] [--stats]"
-                 " [--stats-json FILE]\n";
+                 " [--stats-json FILE] [--turbo]\n";
 }
 
 bool parseUnsigned(const std::string& text, uint64_t& value)
@@ -108,6 +109,10 @@ bool parseOptions(const int argc, char** argv, Options& options)
         else if (argument == "--stats")
         {
             options.printStats = true;
+        }
+        else if (argument == "--turbo")
+        {
+            options.turbo = true;
         }
         else if (argument == "--stats-json" && i + 1 < argc)
         {
@@ -275,6 +280,8 @@ bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machin
     output << ",\n  \"configuration\": {\n    \"clock_hz\": " << options.clockHz
            << ",\n    \"ram_bytes\": " << options.ramSize << ",\n    \"max_instructions\": " << options.maxInstructions
            << ",\n    \"m_extension\": " << (options.enableM ? "true" : "false")
+           << ",\n    \"turbo\": " << (options.turbo ? "true" : "false")
+           << ",\n    \"realtime_pacing\": " << (options.clockHz != 0U && !options.turbo ? "true" : "false")
            << "\n  },\n  \"stop\": {\n    \"reason\": ";
     writeJsonString(output, stopReasonName(machine.stopReason()));
     output << ",\n    \"program_counter\": " << machine.programCounter() << ",\n    \"error\": ";
@@ -369,7 +376,7 @@ int main(const int argc, char** argv)
         return 1;
     }
 
-    riscv32::Machine machine(options.ramSize, options.enableM);
+    riscv32::Machine machine(options.ramSize, options.enableM, options.clockHz);
     machine.setUartOutput(
         [](const uint8_t byte)
         {
@@ -384,20 +391,21 @@ int main(const int argc, char** argv)
         return 2;
     }
 
-    const ClockResolutionGuard clockResolution(options.clockHz != 0U);
+    const uint64_t pacingClockHz = options.turbo ? 0U : options.clockHz;
+    const ClockResolutionGuard clockResolution(pacingClockHz != 0U);
     const auto start = std::chrono::steady_clock::now();
     uint64_t executed = 0;
     while (executed < options.maxInstructions && machine.step())
     {
         ++executed;
-        if (options.clockHz != 0U && executed % PACING_BATCH_INSTRUCTIONS == 0U)
+        if (pacingClockHz != 0U && executed % PACING_BATCH_INSTRUCTIONS == 0U)
         {
-            waitForVirtualTime(start, machine.statistics().cycles, options.clockHz);
+            waitForVirtualTime(start, machine.statistics().cycles, pacingClockHz);
         }
     }
 
     // Programs shorter than one pacing batch still need to observe their virtual execution time.
-    waitForVirtualTime(start, machine.statistics().cycles, options.clockHz);
+    waitForVirtualTime(start, machine.statistics().cycles, pacingClockHz);
 
     const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     if (options.printStats)

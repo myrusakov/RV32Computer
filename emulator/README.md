@@ -13,6 +13,7 @@ Implemented in v0.1:
 - ELF32 little-endian RISC-V executable loader;
 - transmit-only UART data register at `0x10000000` and ready status at
   `0x10000004` (bit 0 is always one);
+- read-only virtual timer and clock information starting at `0x10001000`;
 - unlimited or any positive integer MHz pacing mode;
 - instruction, cycle, memory, branch and MMIO counters;
 - per-instruction RV32I/RV32M profiling with console and JSON reports.
@@ -53,9 +54,14 @@ riscv32-emulator <program.elf>
   [--enable-m]
   [--stats]
   [--stats-json FILE]
+  [--turbo]
 ```
 
 `N` is any positive integer frequency in MHz, for example `1`, `10` or `50`.
+Normally, the emulator waits so virtual time follows wall time. `--turbo`
+removes that waiting while preserving the selected virtual frequency: guest
+timer values and `virtual_seconds` remain the same, but the host completes the
+run as fast as it can.
 
 `--stats` prints totals and the nonzero instruction mix. `--stats-json FILE`
 writes the complete profile, including zero-count instructions, configuration,
@@ -65,6 +71,25 @@ be used with or without console statistics:
 ```powershell
 build/riscv32-emulator.exe build/guest/hello.elf --mhz unlimited --stats --stats-json hello-stats.json
 ```
+
+## Virtual timer
+
+The timer exposes six read-only 32-bit MMIO registers:
+
+| Address | Value |
+| --- | --- |
+| `0x10001000` | completed virtual cycles, low 32 bits |
+| `0x10001004` | completed virtual cycles, high 32 bits |
+| `0x10001008` | virtual microseconds, low 32 bits |
+| `0x1000100c` | virtual microseconds, high 32 bits |
+| `0x10001010` | configured frequency in Hz, low 32 bits |
+| `0x10001014` | configured frequency in Hz, high 32 bits |
+
+The cycle count is the source for virtual time, so turbo mode cannot make guest
+time advance faster. To obtain a coherent 64-bit value while it is changing,
+read high, then low, then high again and retry if the two high values differ.
+With `--mhz unlimited`, frequency and virtual microseconds are zero; the cycle
+counter still works.
 
 `ECALL` and `EBREAK` currently stop the virtual machine successfully. Invalid
 instructions, accesses outside the memory map, writes to ROM and misaligned

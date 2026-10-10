@@ -14,6 +14,14 @@ constexpr uint32_t ROM_SIZE = 64U * 1024U;
 constexpr uint32_t UART_BASE = 0x10000000U;
 constexpr uint32_t UART_TXDATA = UART_BASE;
 constexpr uint32_t UART_STATUS = UART_BASE + 4U;
+constexpr uint32_t TIMER_BASE = 0x10001000U;
+constexpr uint32_t TIMER_CYCLES_LOW = TIMER_BASE;
+constexpr uint32_t TIMER_CYCLES_HIGH = TIMER_BASE + 4U;
+constexpr uint32_t TIMER_TIME_US_LOW = TIMER_BASE + 8U;
+constexpr uint32_t TIMER_TIME_US_HIGH = TIMER_BASE + 12U;
+constexpr uint32_t TIMER_FREQUENCY_LOW = TIMER_BASE + 16U;
+constexpr uint32_t TIMER_FREQUENCY_HIGH = TIMER_BASE + 20U;
+constexpr uint32_t TIMER_END = TIMER_BASE + 24U;
 constexpr uint32_t RAM_BASE = 0x80000000U;
 constexpr std::size_t DEFAULT_RAM_SIZE = 128U * 1024U * 1024U;
 
@@ -100,7 +108,7 @@ struct Statistics
 class Machine
 {
   public:
-    explicit Machine(std::size_t ramSize = DEFAULT_RAM_SIZE, bool enableMExtension = false);
+    explicit Machine(std::size_t ramSize = DEFAULT_RAM_SIZE, bool enableMExtension = false, uint64_t clockHz = 0);
 
     void reset(uint32_t entryPoint = ROM_BASE);
     bool step();
@@ -129,6 +137,7 @@ class Machine
     bool writeRegister(uint32_t index, uint32_t value);
     bool fail(const std::string& message);
     bool executeMExtension(uint32_t instruction, uint32_t rd, uint32_t rs1, uint32_t rs2);
+    uint64_t virtualMicroseconds() const;
 
     std::array<uint32_t, 32> _registers{};
     uint32_t _pc = ROM_BASE;
@@ -139,5 +148,6 @@ class Machine
     StopReason _stopReason = StopReason::none;
     std::string _error;
     bool _enableMExtension = false;
+    uint64_t _clockHz = 0;
 };
 } // namespace riscv32

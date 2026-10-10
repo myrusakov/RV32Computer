@@ -330,6 +330,34 @@ void testInstructionStatistics()
     CHECK(std::string(riscv32::instructionKindName(riscv32::InstructionKind::BNE)) == "BNE");
 }
 
+void testTimer()
+{
+    riscv32::Machine machine(4096, false, 1000000U);
+    loadAndReset(machine, words({encodeI(0, 1, 2, 3, 0x03), encodeI(0, 1, 2, 4, 0x03), encodeI(8, 1, 2, 5, 0x03),
+                                 encodeI(16, 1, 2, 6, 0x03), encodeI(20, 1, 2, 7, 0x03)}));
+    machine.setRegister(1, riscv32::TIMER_BASE);
+
+    CHECK(machine.step());
+    CHECK(machine.registerValue(3) == 0U);
+    CHECK(machine.step());
+    CHECK(machine.registerValue(4) == 1U);
+    CHECK(machine.step());
+    CHECK(machine.registerValue(5) == 2U);
+    CHECK(machine.step());
+    CHECK(machine.registerValue(6) == 1000000U);
+    CHECK(machine.step());
+    CHECK(machine.registerValue(7) == 0U);
+    CHECK(machine.statistics().loads == 5U);
+    CHECK(machine.statistics().mmioReads == 5U);
+
+    riscv32::Machine readOnlyTimer(4096, false, 1000000U);
+    loadAndReset(readOnlyTimer, words({encodeS(0, 2, 1, 2)}));
+    readOnlyTimer.setRegister(1, riscv32::TIMER_BASE);
+    readOnlyTimer.setRegister(2, 0x12345678U);
+    CHECK(!readOnlyTimer.step());
+    CHECK(readOnlyTimer.error().find("read-only timer") != std::string::npos);
+}
+
 std::vector<uint8_t> makeElf(const std::vector<uint8_t>& program, const uint32_t memorySize)
 {
     constexpr uint32_t dataOffset = 84;
@@ -415,6 +443,7 @@ int main()
     testJumpsAndStops();
     testMExtension();
     testInstructionStatistics();
+    testTimer();
     testElfAndUartIntegration();
     testFaults();
 

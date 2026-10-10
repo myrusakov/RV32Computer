@@ -38,8 +38,8 @@ const char* instructionKindName(const InstructionKind kind)
     return index < names.size() ? names[index] : "ILLEGAL";
 }
 
-Machine::Machine(const std::size_t ramSize, const bool enableMExtension)
-    : _ram(ramSize), _enableMExtension(enableMExtension)
+Machine::Machine(const std::size_t ramSize, const bool enableMExtension, const uint64_t clockHz)
+    : _ram(ramSize), _enableMExtension(enableMExtension), _clockHz(clockHz)
 {
 }
 
@@ -161,6 +161,32 @@ bool Machine::mExtensionEnabled() const
     return _enableMExtension;
 }
 
+uint64_t Machine::virtualMicroseconds() const
+{
+    constexpr uint64_t microsecondsPerSecond = 1000000U;
+    if (_clockHz == 0U)
+    {
+        return 0U;
+    }
+
+    if (_clockHz % microsecondsPerSecond == 0U)
+    {
+        return _statistics.cycles / (_clockHz / microsecondsPerSecond);
+    }
+
+    const uint64_t wholeSeconds = _statistics.cycles / _clockHz;
+    if (wholeSeconds > std::numeric_limits<uint64_t>::max() / microsecondsPerSecond)
+    {
+        return std::numeric_limits<uint64_t>::max();
+    }
+
+    const uint64_t remainingCycles = _statistics.cycles % _clockHz;
+    const auto fractionalMicroseconds =
+        static_cast<uint64_t>(static_cast<long double>(remainingCycles) *
+                              static_cast<long double>(microsecondsPerSecond) / static_cast<long double>(_clockHz));
+    return wholeSeconds * microsecondsPerSecond + fractionalMicroseconds;
+}
+
 bool Machine::readMapped(const uint32_t address, const unsigned width, uint32_t& value) const
 {
     const uint64_t end = static_cast<uint64_t>(address) + width;
@@ -214,6 +240,37 @@ bool Machine::readMemory(const uint32_t address, const unsigned width, uint32_t&
         return true;
     }
 
+    if (!instructionFetch && width == 4U && address >= TIMER_BASE && address < TIMER_END)
+    {
+        ++_statistics.mmioReads;
+        const uint64_t cycleCount = _statistics.cycles;
+        const uint64_t timeUs = virtualMicroseconds();
+        switch (address)
+        {
+        case TIMER_CYCLES_LOW:
+            value = static_cast<uint32_t>(cycleCount);
+            break;
+        case TIMER_CYCLES_HIGH:
+            value = static_cast<uint32_t>(cycleCount >> 32U);
+            break;
+        case TIMER_TIME_US_LOW:
+            value = static_cast<uint32_t>(timeUs);
+            break;
+        case TIMER_TIME_US_HIGH:
+            value = static_cast<uint32_t>(timeUs >> 32U);
+            break;
+        case TIMER_FREQUENCY_LOW:
+            value = static_cast<uint32_t>(_clockHz);
+            break;
+        case TIMER_FREQUENCY_HIGH:
+            value = static_cast<uint32_t>(_clockHz >> 32U);
+            break;
+        default:
+            return fail("Read from unknown timer register " + hexValue(address));
+        }
+        return true;
+    }
+
     return fail("Read from unmapped address " + hexValue(address));
 }
 
@@ -244,6 +301,11 @@ bool Machine::writeMemory(const uint32_t address, const unsigned width, const ui
             _uartOutput(static_cast<uint8_t>(value));
         }
         return true;
+    }
+
+    if (width == 4U && address >= TIMER_BASE && address < TIMER_END)
+    {
+        return fail("Write to read-only timer register at " + hexValue(address));
     }
 
     if (address >= ROM_BASE && end <= static_cast<uint64_t>(ROM_BASE) + ROM_SIZE)
