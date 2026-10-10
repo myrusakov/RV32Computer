@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdint>
 #include <exception>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -66,12 +67,14 @@ struct Options
     std::size_t ramSize = riscv32::DEFAULT_RAM_SIZE;
     bool enableM = false;
     bool printStats = false;
+    std::string statsJsonPath;
 };
 
 void printUsage(const char* executable)
 {
     std::cerr << "Usage: " << executable
-              << " <program.elf> [--mhz N|unlimited] [--ram-mib N] [--max-instructions N] [--enable-m] [--stats]\n";
+              << " <program.elf> [--mhz N|unlimited] [--ram-mib N] [--max-instructions N] [--enable-m] [--stats]"
+                 " [--stats-json FILE]\n";
 }
 
 bool parseUnsigned(const std::string& text, uint64_t& value)
@@ -105,6 +108,14 @@ bool parseOptions(const int argc, char** argv, Options& options)
         else if (argument == "--stats")
         {
             options.printStats = true;
+        }
+        else if (argument == "--stats-json" && i + 1 < argc)
+        {
+            options.statsJsonPath = argv[++i];
+            if (options.statsJsonPath.empty())
+            {
+                return false;
+            }
         }
         else if (argument == "--mhz" && i + 1 < argc)
         {
@@ -162,6 +173,148 @@ const char* stopReasonName(const riscv32::StopReason reason)
         return "instruction limit";
     }
     return "unknown";
+}
+
+double ratio(const uint64_t numerator, const uint64_t denominator)
+{
+    return denominator == 0U ? 0.0 : static_cast<double>(numerator) / static_cast<double>(denominator);
+}
+
+void writeJsonString(std::ostream& output, const std::string& value)
+{
+    output.put('"');
+    for (const unsigned char character : value)
+    {
+        switch (character)
+        {
+        case '"':
+            output << "\\\"";
+            break;
+        case '\\':
+            output << "\\\\";
+            break;
+        case '\b':
+            output << "\\b";
+            break;
+        case '\f':
+            output << "\\f";
+            break;
+        case '\n':
+            output << "\\n";
+            break;
+        case '\r':
+            output << "\\r";
+            break;
+        case '\t':
+            output << "\\t";
+            break;
+        default:
+            if (character < 0x20U)
+            {
+                output << "\\u" << std::hex << std::setw(4) << std::setfill('0') << static_cast<unsigned>(character)
+                       << std::dec << std::setfill(' ');
+            }
+            else
+            {
+                output.put(static_cast<char>(character));
+            }
+            break;
+        }
+    }
+    output.put('"');
+}
+
+void printStatistics(const riscv32::Machine& machine, const Options& options, const double wallSeconds)
+{
+    const riscv32::Statistics& stats = machine.statistics();
+    const double virtualSeconds = options.clockHz == 0U ? 0.0 : ratio(stats.cycles, options.clockHz);
+
+    std::cerr << "\nstop=" << stopReasonName(machine.stopReason()) << " pc=0x" << std::hex << std::setw(8)
+              << std::setfill('0') << machine.programCounter() << std::dec << std::setfill(' ') << "\n"
+              << "instructions=" << stats.instructions << " cycles=" << stats.cycles
+              << " cpi=" << ratio(stats.cycles, stats.instructions) << " fetches=" << stats.instructionFetches
+              << " loads=" << stats.loads << " stores=" << stats.stores << " mmio_reads=" << stats.mmioReads
+              << " mmio_writes=" << stats.mmioWrites << " branches=" << stats.branches
+              << " branches_taken=" << stats.branchesTaken;
+    if (options.clockHz != 0U)
+    {
+        std::cerr << " virtual_seconds=" << virtualSeconds;
+    }
+    std::cerr << " wall_seconds=" << wallSeconds << " wall_mips="
+              << (wallSeconds > 0.0 ? static_cast<double>(stats.instructions) / wallSeconds / 1000000.0 : 0.0)
+              << "\ninstruction_mix:\n";
+
+    for (std::size_t i = 0; i < stats.instructionCounts.size(); ++i)
+    {
+        const uint64_t count = stats.instructionCounts[i];
+        if (count == 0U)
+        {
+            continue;
+        }
+        const auto kind = static_cast<riscv32::InstructionKind>(i);
+        std::cerr << "  " << std::left << std::setw(8) << riscv32::instructionKindName(kind) << std::right
+                  << std::setw(12) << count << std::setw(9) << std::fixed << std::setprecision(2)
+                  << 100.0 * ratio(count, stats.instructions) << "%\n";
+    }
+    std::cerr << std::defaultfloat;
+}
+
+bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machine, const Options& options,
+                         const double wallSeconds, std::string& error)
+{
+    std::ofstream output(path, std::ios::out | std::ios::trunc);
+    if (!output)
+    {
+        error = "Cannot open statistics file: " + path;
+        return false;
+    }
+
+    const riscv32::Statistics& stats = machine.statistics();
+    output << std::setprecision(17) << "{\n  \"schema_version\": 1,\n  \"program\": ";
+    writeJsonString(output, options.elfPath);
+    output << ",\n  \"configuration\": {\n    \"clock_hz\": " << options.clockHz
+           << ",\n    \"ram_bytes\": " << options.ramSize << ",\n    \"max_instructions\": " << options.maxInstructions
+           << ",\n    \"m_extension\": " << (options.enableM ? "true" : "false")
+           << "\n  },\n  \"stop\": {\n    \"reason\": ";
+    writeJsonString(output, stopReasonName(machine.stopReason()));
+    output << ",\n    \"program_counter\": " << machine.programCounter() << ",\n    \"error\": ";
+    writeJsonString(output, machine.error());
+    output << "\n  },\n  \"summary\": {\n    \"instructions\": " << stats.instructions
+           << ",\n    \"cycles\": " << stats.cycles << ",\n    \"cpi\": " << ratio(stats.cycles, stats.instructions)
+           << ",\n    \"virtual_seconds\": ";
+    if (options.clockHz == 0U)
+    {
+        output << "null";
+    }
+    else
+    {
+        output << ratio(stats.cycles, options.clockHz);
+    }
+    output << ",\n    \"wall_seconds\": " << wallSeconds << ",\n    \"wall_mips\": "
+           << (wallSeconds > 0.0 ? static_cast<double>(stats.instructions) / wallSeconds / 1000000.0 : 0.0)
+           << "\n  },\n  \"memory\": {\n    \"instruction_fetches\": " << stats.instructionFetches
+           << ",\n    \"loads\": " << stats.loads << ",\n    \"stores\": " << stats.stores
+           << ",\n    \"mmio_reads\": " << stats.mmioReads << ",\n    \"mmio_writes\": " << stats.mmioWrites
+           << "\n  },\n  \"branches\": {\n    \"total\": " << stats.branches
+           << ",\n    \"taken\": " << stats.branchesTaken
+           << ",\n    \"not_taken\": " << stats.branches - stats.branchesTaken
+           << ",\n    \"taken_ratio\": " << ratio(stats.branchesTaken, stats.branches)
+           << "\n  },\n  \"instruction_counts\": {\n";
+
+    for (std::size_t i = 0; i < stats.instructionCounts.size(); ++i)
+    {
+        const auto kind = static_cast<riscv32::InstructionKind>(i);
+        output << "    \"" << riscv32::instructionKindName(kind) << "\": " << stats.instructionCounts[i]
+               << (i + 1U == stats.instructionCounts.size() ? "\n" : ",\n");
+    }
+    output << "  }\n}\n";
+
+    if (!output)
+    {
+        error = "Cannot write statistics file: " + path;
+        return false;
+    }
+    return true;
 }
 
 void waitForVirtualTime(const std::chrono::steady_clock::time_point& start, const uint64_t cycles,
@@ -249,13 +402,17 @@ int main(const int argc, char** argv)
     const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     if (options.printStats)
     {
-        const riscv32::Statistics& stats = machine.statistics();
-        std::cerr << "\nstop=" << stopReasonName(machine.stopReason()) << " pc=0x" << std::hex << std::setw(8)
-                  << std::setfill('0') << machine.programCounter() << std::dec << "\n"
-                  << "instructions=" << stats.instructions << " cycles=" << stats.cycles
-                  << " fetches=" << stats.instructionFetches << " loads=" << stats.loads << " stores=" << stats.stores
-                  << " mmio_reads=" << stats.mmioReads << " mmio_writes=" << stats.mmioWrites
-                  << " elapsed_seconds=" << elapsed << '\n';
+        printStatistics(machine, options, elapsed);
+    }
+
+    if (!options.statsJsonPath.empty())
+    {
+        std::string error;
+        if (!writeStatisticsJson(options.statsJsonPath, machine, options, elapsed, error))
+        {
+            std::cerr << error << '\n';
+            return 4;
+        }
     }
 
     if (machine.stopReason() == riscv32::StopReason::fault)

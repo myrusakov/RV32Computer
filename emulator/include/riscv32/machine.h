@@ -25,6 +25,64 @@ enum class StopReason
     fault
 };
 
+enum class InstructionKind : std::size_t
+{
+    LUI,
+    AUIPC,
+    JAL,
+    JALR,
+    BEQ,
+    BNE,
+    BLT,
+    BGE,
+    BLTU,
+    BGEU,
+    LB,
+    LH,
+    LW,
+    LBU,
+    LHU,
+    SB,
+    SH,
+    SW,
+    ADDI,
+    SLTI,
+    SLTIU,
+    XORI,
+    ORI,
+    ANDI,
+    SLLI,
+    SRLI,
+    SRAI,
+    ADD,
+    SUB,
+    SLL,
+    SLT,
+    SLTU,
+    XOR,
+    SRL,
+    SRA,
+    OR,
+    AND,
+    FENCE,
+    ECALL,
+    EBREAK,
+    MUL,
+    MULH,
+    MULHSU,
+    MULHU,
+    DIV,
+    DIVU,
+    REM,
+    REMU,
+    ILLEGAL,
+    COUNT
+};
+
+constexpr std::size_t INSTRUCTION_KIND_COUNT = static_cast<std::size_t>(InstructionKind::COUNT);
+
+const char* instructionKindName(InstructionKind kind);
+
 struct Statistics
 {
     uint64_t cycles = 0;
@@ -34,6 +92,9 @@ struct Statistics
     uint64_t stores = 0;
     uint64_t mmioReads = 0;
     uint64_t mmioWrites = 0;
+    uint64_t branches = 0;
+    uint64_t branchesTaken = 0;
+    std::array<uint64_t, INSTRUCTION_KIND_COUNT> instructionCounts{};
 };
 
 class Machine

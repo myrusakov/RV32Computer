@@ -24,6 +24,20 @@ std::string hexValue(const uint32_t value)
 
 namespace riscv32
 {
+const char* instructionKindName(const InstructionKind kind)
+{
+    static constexpr std::array<const char*, INSTRUCTION_KIND_COUNT> names = {
+        "LUI",   "AUIPC", "JAL",    "JALR",  "BEQ",  "BNE",  "BLT",  "BGE",   "BLTU",    "BGEU",
+        "LB",    "LH",    "LW",     "LBU",   "LHU",  "SB",   "SH",   "SW",    "ADDI",    "SLTI",
+        "SLTIU", "XORI",  "ORI",    "ANDI",  "SLLI", "SRLI", "SRAI", "ADD",   "SUB",     "SLL",
+        "SLT",   "SLTU",  "XOR",    "SRL",   "SRA",  "OR",   "AND",  "FENCE", "ECALL",   "EBREAK",
+        "MUL",   "MULH",  "MULHSU", "MULHU", "DIV",  "DIVU", "REM",  "REMU",  "ILLEGAL",
+    };
+
+    const std::size_t index = static_cast<std::size_t>(kind);
+    return index < names.size() ? names[index] : "ILLEGAL";
+}
+
 Machine::Machine(const std::size_t ramSize, const bool enableMExtension)
     : _ram(ramSize), _enableMExtension(enableMExtension)
 {
@@ -360,16 +374,20 @@ bool Machine::step()
     _pc += 4U;
 
     bool succeeded = true;
+    InstructionKind instructionKind = InstructionKind::ILLEGAL;
     switch (opcode)
     {
     case 0x37: // LUI
+        instructionKind = InstructionKind::LUI;
         writeRegister(rd, instruction & 0xfffff000U);
         break;
     case 0x17: // AUIPC
+        instructionKind = InstructionKind::AUIPC;
         writeRegister(rd, instructionPc + (instruction & 0xfffff000U));
         break;
     case 0x6f:
     { // JAL
+        instructionKind = InstructionKind::JAL;
         uint32_t immediate = ((instruction >> 31U) & 0x1U) << 20U;
         immediate |= ((instruction >> 12U) & 0xffU) << 12U;
         immediate |= ((instruction >> 20U) & 0x1U) << 11U;
@@ -391,6 +409,7 @@ bool Machine::step()
             succeeded = fail("Invalid JALR funct3");
             break;
         }
+        instructionKind = InstructionKind::JALR;
         const int32_t immediate = signExtend(instruction >> 20U, 12);
         const uint32_t destination = (_registers[rs1] + static_cast<uint32_t>(immediate)) & ~uint32_t{1};
         if ((destination & 3U) != 0U)
@@ -412,26 +431,40 @@ bool Machine::step()
         switch (funct3)
         {
         case 0:
+            instructionKind = InstructionKind::BEQ;
             takeBranch = _registers[rs1] == _registers[rs2];
             break;
         case 1:
+            instructionKind = InstructionKind::BNE;
             takeBranch = _registers[rs1] != _registers[rs2];
             break;
         case 4:
+            instructionKind = InstructionKind::BLT;
             takeBranch = static_cast<int32_t>(_registers[rs1]) < static_cast<int32_t>(_registers[rs2]);
             break;
         case 5:
+            instructionKind = InstructionKind::BGE;
             takeBranch = static_cast<int32_t>(_registers[rs1]) >= static_cast<int32_t>(_registers[rs2]);
             break;
         case 6:
+            instructionKind = InstructionKind::BLTU;
             takeBranch = _registers[rs1] < _registers[rs2];
             break;
         case 7:
+            instructionKind = InstructionKind::BGEU;
             takeBranch = _registers[rs1] >= _registers[rs2];
             break;
         default:
             succeeded = fail("Invalid branch funct3");
             break;
+        }
+        if (succeeded)
+        {
+            ++_statistics.branches;
+            if (takeBranch)
+            {
+                ++_statistics.branchesTaken;
+            }
         }
         if (succeeded && takeBranch)
         {
@@ -455,14 +488,23 @@ bool Machine::step()
         switch (funct3)
         {
         case 0:
+            instructionKind = InstructionKind::LB;
+            width = 1;
+            break;
         case 4:
+            instructionKind = InstructionKind::LBU;
             width = 1;
             break;
         case 1:
+            instructionKind = InstructionKind::LH;
+            width = 2;
+            break;
         case 5:
+            instructionKind = InstructionKind::LHU;
             width = 2;
             break;
         case 2:
+            instructionKind = InstructionKind::LW;
             width = 4;
             break;
         default:
@@ -494,14 +536,17 @@ bool Machine::step()
         unsigned width = 0;
         if (funct3 == 0U)
         {
+            instructionKind = InstructionKind::SB;
             width = 1;
         }
         else if (funct3 == 1U)
         {
+            instructionKind = InstructionKind::SH;
             width = 2;
         }
         else if (funct3 == 2U)
         {
+            instructionKind = InstructionKind::SW;
             width = 4;
         }
         else
@@ -521,21 +566,27 @@ bool Machine::step()
         switch (funct3)
         {
         case 0:
+            instructionKind = InstructionKind::ADDI;
             result = _registers[rs1] + static_cast<uint32_t>(immediate);
             break;
         case 2:
+            instructionKind = InstructionKind::SLTI;
             result = static_cast<int32_t>(_registers[rs1]) < immediate ? 1U : 0U;
             break;
         case 3:
+            instructionKind = InstructionKind::SLTIU;
             result = _registers[rs1] < static_cast<uint32_t>(immediate) ? 1U : 0U;
             break;
         case 4:
+            instructionKind = InstructionKind::XORI;
             result = _registers[rs1] ^ static_cast<uint32_t>(immediate);
             break;
         case 6:
+            instructionKind = InstructionKind::ORI;
             result = _registers[rs1] | static_cast<uint32_t>(immediate);
             break;
         case 7:
+            instructionKind = InstructionKind::ANDI;
             result = _registers[rs1] & static_cast<uint32_t>(immediate);
             break;
         case 1:
@@ -545,16 +596,19 @@ bool Machine::step()
             }
             else
             {
+                instructionKind = InstructionKind::SLLI;
                 result = _registers[rs1] << rs2;
             }
             break;
         case 5:
             if (funct7 == 0U)
             {
+                instructionKind = InstructionKind::SRLI;
                 result = _registers[rs1] >> rs2;
             }
             else if (funct7 == 0x20U)
             {
+                instructionKind = InstructionKind::SRAI;
                 result = static_cast<uint32_t>(static_cast<int32_t>(_registers[rs1]) >> rs2);
             }
             else
@@ -576,6 +630,7 @@ bool Machine::step()
     { // OP or M
         if (funct7 == 0x01U)
         {
+            instructionKind = static_cast<InstructionKind>(static_cast<std::size_t>(InstructionKind::MUL) + funct3);
             succeeded = executeMExtension(instruction, rd, rs1, rs2);
             break;
         }
@@ -586,10 +641,12 @@ bool Machine::step()
         case 0:
             if (funct7 == 0U)
             {
+                instructionKind = InstructionKind::ADD;
                 result = _registers[rs1] + _registers[rs2];
             }
             else if (funct7 == 0x20U)
             {
+                instructionKind = InstructionKind::SUB;
                 result = _registers[rs1] - _registers[rs2];
             }
             else
@@ -598,28 +655,58 @@ bool Machine::step()
             }
             break;
         case 1:
-            result = _registers[rs1] << (_registers[rs2] & 31U);
-            succeeded = funct7 == 0U || fail("Invalid SLL encoding");
+            if (funct7 == 0U)
+            {
+                instructionKind = InstructionKind::SLL;
+                result = _registers[rs1] << (_registers[rs2] & 31U);
+            }
+            else
+            {
+                succeeded = fail("Invalid SLL encoding");
+            }
             break;
         case 2:
-            result = static_cast<int32_t>(_registers[rs1]) < static_cast<int32_t>(_registers[rs2]) ? 1U : 0U;
-            succeeded = funct7 == 0U || fail("Invalid SLT encoding");
+            if (funct7 == 0U)
+            {
+                instructionKind = InstructionKind::SLT;
+                result = static_cast<int32_t>(_registers[rs1]) < static_cast<int32_t>(_registers[rs2]) ? 1U : 0U;
+            }
+            else
+            {
+                succeeded = fail("Invalid SLT encoding");
+            }
             break;
         case 3:
-            result = _registers[rs1] < _registers[rs2] ? 1U : 0U;
-            succeeded = funct7 == 0U || fail("Invalid SLTU encoding");
+            if (funct7 == 0U)
+            {
+                instructionKind = InstructionKind::SLTU;
+                result = _registers[rs1] < _registers[rs2] ? 1U : 0U;
+            }
+            else
+            {
+                succeeded = fail("Invalid SLTU encoding");
+            }
             break;
         case 4:
-            result = _registers[rs1] ^ _registers[rs2];
-            succeeded = funct7 == 0U || fail("Invalid XOR encoding");
+            if (funct7 == 0U)
+            {
+                instructionKind = InstructionKind::XOR;
+                result = _registers[rs1] ^ _registers[rs2];
+            }
+            else
+            {
+                succeeded = fail("Invalid XOR encoding");
+            }
             break;
         case 5:
             if (funct7 == 0U)
             {
+                instructionKind = InstructionKind::SRL;
                 result = _registers[rs1] >> (_registers[rs2] & 31U);
             }
             else if (funct7 == 0x20U)
             {
+                instructionKind = InstructionKind::SRA;
                 result = static_cast<uint32_t>(static_cast<int32_t>(_registers[rs1]) >> (_registers[rs2] & 31U));
             }
             else
@@ -628,12 +715,26 @@ bool Machine::step()
             }
             break;
         case 6:
-            result = _registers[rs1] | _registers[rs2];
-            succeeded = funct7 == 0U || fail("Invalid OR encoding");
+            if (funct7 == 0U)
+            {
+                instructionKind = InstructionKind::OR;
+                result = _registers[rs1] | _registers[rs2];
+            }
+            else
+            {
+                succeeded = fail("Invalid OR encoding");
+            }
             break;
         case 7:
-            result = _registers[rs1] & _registers[rs2];
-            succeeded = funct7 == 0U || fail("Invalid AND encoding");
+            if (funct7 == 0U)
+            {
+                instructionKind = InstructionKind::AND;
+                result = _registers[rs1] & _registers[rs2];
+            }
+            else
+            {
+                succeeded = fail("Invalid AND encoding");
+            }
             break;
         default:
             succeeded = fail("Invalid OP funct3");
@@ -650,15 +751,21 @@ bool Machine::step()
         {
             succeeded = fail("Unsupported FENCE encoding");
         }
+        else
+        {
+            instructionKind = InstructionKind::FENCE;
+        }
         break;
     case 0x73: // SYSTEM
         if (instruction == 0x00000073U)
         {
+            instructionKind = InstructionKind::ECALL;
             _stopReason = StopReason::ecall;
             succeeded = false;
         }
         else if (instruction == 0x00100073U)
         {
+            instructionKind = InstructionKind::EBREAK;
             _stopReason = StopReason::ebreak;
             succeeded = false;
         }
@@ -673,6 +780,7 @@ bool Machine::step()
     }
 
     _registers[0] = 0;
+    ++_statistics.instructionCounts[static_cast<std::size_t>(instructionKind)];
     ++_statistics.instructions;
     ++_statistics.cycles;
     return succeeded;

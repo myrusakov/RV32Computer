@@ -84,6 +84,11 @@ void loadAndReset(riscv32::Machine& machine, const std::vector<uint8_t>& code)
     machine.reset(0);
 }
 
+uint64_t instructionCount(const riscv32::Machine& machine, const riscv32::InstructionKind kind)
+{
+    return machine.statistics().instructionCounts[static_cast<std::size_t>(kind)];
+}
+
 void testUpperAndImmediateInstructions()
 {
     riscv32::Machine machine(4096);
@@ -109,6 +114,17 @@ void testUpperAndImmediateInstructions()
     CHECK(machine.registerValue(12) == 0x7fffffffU);
     CHECK(machine.registerValue(13) == 0xffffffffU);
     CHECK(machine.registerValue(0) == 0U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::LUI) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::AUIPC) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::ADDI) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::SLTI) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::SLTIU) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::XORI) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::ORI) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::ANDI) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::SLLI) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::SRLI) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::SRAI) == 1U);
 }
 
 void testRegisterInstructions()
@@ -134,6 +150,16 @@ void testRegisterInstructions()
     CHECK(machine.registerValue(10) == 0xffffffffU);
     CHECK(machine.registerValue(11) == 0xfffffff4U);
     CHECK(machine.registerValue(12) == 0U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::ADD) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::SUB) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::SLL) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::SLT) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::SLTU) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::XOR) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::SRL) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::SRA) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::OR) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::AND) == 1U);
 }
 
 void testLoadsStoresAndBranches()
@@ -159,6 +185,13 @@ void testLoadsStoresAndBranches()
     CHECK(machine.debugRead32(riscv32::RAM_BASE) == 0x8000ff80U);
     CHECK(machine.statistics().loads == 5U);
     CHECK(machine.statistics().stores == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::LB) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::LBU) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::LH) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::LHU) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::LW) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::SW) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::BEQ) == 1U);
 }
 
 void testAllBranchConditions()
@@ -169,11 +202,15 @@ void testAllBranchConditions()
         uint32_t lhs;
         uint32_t rhs;
         uint32_t expectedPc;
+        riscv32::InstructionKind kind;
     };
     const BranchCase cases[] = {
-        {0, 7, 7, 8U},           {0, 7, 8, 4U},           {1, 7, 8, 8U},           {1, 7, 7, 4U},
-        {4, 0xffffffffU, 1, 8U}, {4, 1, 0xffffffffU, 4U}, {5, 1, 0xffffffffU, 8U}, {5, 0xffffffffU, 1, 4U},
-        {6, 1, 2, 8U},           {6, 2, 1, 4U},           {7, 2, 1, 8U},           {7, 1, 2, 4U},
+        {0, 7, 7, 8U, riscv32::InstructionKind::BEQ},           {0, 7, 8, 4U, riscv32::InstructionKind::BEQ},
+        {1, 7, 8, 8U, riscv32::InstructionKind::BNE},           {1, 7, 7, 4U, riscv32::InstructionKind::BNE},
+        {4, 0xffffffffU, 1, 8U, riscv32::InstructionKind::BLT}, {4, 1, 0xffffffffU, 4U, riscv32::InstructionKind::BLT},
+        {5, 1, 0xffffffffU, 8U, riscv32::InstructionKind::BGE}, {5, 0xffffffffU, 1, 4U, riscv32::InstructionKind::BGE},
+        {6, 1, 2, 8U, riscv32::InstructionKind::BLTU},          {6, 2, 1, 4U, riscv32::InstructionKind::BLTU},
+        {7, 2, 1, 8U, riscv32::InstructionKind::BGEU},          {7, 1, 2, 4U, riscv32::InstructionKind::BGEU},
     };
 
     riscv32::Machine machine(4096);
@@ -184,6 +221,9 @@ void testAllBranchConditions()
         machine.setRegister(2, branchCase.rhs);
         CHECK(machine.step());
         CHECK(machine.programCounter() == branchCase.expectedPc);
+        CHECK(instructionCount(machine, branchCase.kind) == 1U);
+        CHECK(machine.statistics().branches == 1U);
+        CHECK(machine.statistics().branchesTaken == (branchCase.expectedPc == 8U ? 1U : 0U));
     }
 }
 
@@ -199,6 +239,10 @@ void testStoreWidthsAndSystemInstructions()
     CHECK(machine.debugRead32(riscv32::RAM_BASE) == 0xccdd00ddU);
     CHECK(!machine.step());
     CHECK(machine.stopReason() == riscv32::StopReason::ecall);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::SB) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::SH) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::FENCE) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::ECALL) == 1U);
 }
 
 void testJumpsAndStops()
@@ -215,6 +259,9 @@ void testJumpsAndStops()
     CHECK(machine.registerValue(4) == 16U);
     CHECK(!machine.step());
     CHECK(machine.stopReason() == riscv32::StopReason::ebreak);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::JAL) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::JALR) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::EBREAK) == 1U);
 }
 
 void testMExtension()
@@ -243,6 +290,44 @@ void testMExtension()
     CHECK(withM.registerValue(8) == 715827879U);
     CHECK(withM.registerValue(9) == static_cast<uint32_t>(-2));
     CHECK(withM.registerValue(10) == 2U);
+    CHECK(instructionCount(withM, riscv32::InstructionKind::MUL) == 1U);
+    CHECK(instructionCount(withM, riscv32::InstructionKind::MULH) == 1U);
+    CHECK(instructionCount(withM, riscv32::InstructionKind::MULHSU) == 1U);
+    CHECK(instructionCount(withM, riscv32::InstructionKind::MULHU) == 1U);
+    CHECK(instructionCount(withM, riscv32::InstructionKind::DIV) == 1U);
+    CHECK(instructionCount(withM, riscv32::InstructionKind::DIVU) == 1U);
+    CHECK(instructionCount(withM, riscv32::InstructionKind::REM) == 1U);
+    CHECK(instructionCount(withM, riscv32::InstructionKind::REMU) == 1U);
+}
+
+void testInstructionStatistics()
+{
+    riscv32::Machine machine(4096);
+    loadAndReset(machine, words({encodeI(1, 0, 0, 1), encodeB(8, 0, 1, 0), encodeB(8, 0, 1, 1), encodeI(99, 0, 0, 2),
+                                 0x00100073U}));
+
+    CHECK(machine.step());
+    CHECK(machine.step());
+    CHECK(machine.step());
+    CHECK(machine.programCounter() == 16U);
+    CHECK(!machine.step());
+
+    const riscv32::Statistics& stats = machine.statistics();
+    CHECK(stats.instructions == 4U);
+    CHECK(stats.branches == 2U);
+    CHECK(stats.branchesTaken == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::ADDI) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::BEQ) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::BNE) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::EBREAK) == 1U);
+
+    uint64_t instructionCountSum = 0;
+    for (const uint64_t count : stats.instructionCounts)
+    {
+        instructionCountSum += count;
+    }
+    CHECK(instructionCountSum == stats.instructions);
+    CHECK(std::string(riscv32::instructionKindName(riscv32::InstructionKind::BNE)) == "BNE");
 }
 
 std::vector<uint8_t> makeElf(const std::vector<uint8_t>& program, const uint32_t memorySize)
@@ -316,6 +401,7 @@ void testFaults()
     loadAndReset(illegal, words({0xffffffffU}));
     CHECK(!illegal.step());
     CHECK(illegal.error().find("Illegal instruction") != std::string::npos);
+    CHECK(illegal.statistics().instructionCounts[static_cast<std::size_t>(riscv32::InstructionKind::ILLEGAL)] == 1U);
 }
 } // namespace
 
@@ -328,6 +414,7 @@ int main()
     testStoreWidthsAndSystemInstructions();
     testJumpsAndStops();
     testMExtension();
+    testInstructionStatistics();
     testElfAndUartIntegration();
     testFaults();
 

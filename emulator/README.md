@@ -14,7 +14,8 @@ Implemented in v0.1:
 - transmit-only UART data register at `0x10000000` and ready status at
   `0x10000004` (bit 0 is always one);
 - unlimited or any positive integer MHz pacing mode;
-- instruction, cycle, memory and MMIO counters.
+- instruction, cycle, memory, branch and MMIO counters;
+- per-instruction RV32I/RV32M profiling with console and JSON reports.
 
 The current timing model charges one virtual cycle per instruction. The counters
 and clock limiter are already separated from wall time so instruction- and
@@ -51,9 +52,19 @@ riscv32-emulator <program.elf>
   [--max-instructions N]
   [--enable-m]
   [--stats]
+  [--stats-json FILE]
 ```
 
 `N` is any positive integer frequency in MHz, for example `1`, `10` or `50`.
+
+`--stats` prints totals and the nonzero instruction mix. `--stats-json FILE`
+writes the complete profile, including zero-count instructions, configuration,
+virtual time, wall time, memory traffic and taken branches. The JSON option can
+be used with or without console statistics:
+
+```powershell
+build/riscv32-emulator.exe build/guest/hello.elf --mhz unlimited --stats --stats-json hello-stats.json
+```
 
 `ECALL` and `EBREAK` currently stop the virtual machine successfully. Invalid
 instructions, accesses outside the memory map, writes to ROM and misaligned
