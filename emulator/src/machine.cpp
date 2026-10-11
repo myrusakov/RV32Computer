@@ -111,6 +111,7 @@ void Machine::reset(const uint32_t entryPoint)
     _storageInterruptPending = false;
     _storagePioData = 0U;
     _storagePioDataReady = false;
+    initializeStackDiagnostics();
     _stopReason = StopReason::none;
     _error.clear();
 }
@@ -304,6 +305,49 @@ uint64_t Machine::storageSectorCount() const
     return _storageImage.size() / STORAGE_SECTOR_SIZE;
 }
 
+bool Machine::stackDiagnosticsAvailable() const
+{
+    return _stackDiagnosticsAvailable;
+}
+
+bool Machine::stackTrackingActive() const
+{
+    return _stackTrackingActive;
+}
+
+uint64_t Machine::stackHighWaterBytes() const
+{
+    if (!_stackDiagnosticsAvailable || !_stackTrackingActive)
+    {
+        return 0U;
+    }
+
+    uint64_t touchedBytes = 0U;
+    const std::size_t stackOffset = DEFAULT_STACK_BOTTOM - RAM_BASE;
+    for (std::size_t i = 0U; i < DEFAULT_STACK_SIZE; ++i)
+    {
+        if (_ram[stackOffset + i] != STACK_FILL_BYTE)
+        {
+            touchedBytes = DEFAULT_STACK_SIZE - i;
+            break;
+        }
+    }
+    const uint64_t allocatedBytes = DEFAULT_STACK_TOP - _minimumStackPointer;
+    return std::max(touchedBytes, allocatedBytes);
+}
+
+bool Machine::stackGuardIntact() const
+{
+    if (!_stackDiagnosticsAvailable || _stackGuardViolated)
+    {
+        return false;
+    }
+
+    const std::size_t guardOffset = STACK_GUARD_BASE - RAM_BASE;
+    return std::all_of(_ram.begin() + guardOffset, _ram.begin() + guardOffset + STACK_GUARD_SIZE,
+                       [](const uint8_t byte) { return byte == STACK_GUARD_BYTE; });
+}
+
 StopReason Machine::stopReason() const
 {
     return _stopReason;
@@ -317,6 +361,49 @@ const std::string& Machine::error() const
 bool Machine::mExtensionEnabled() const
 {
     return _enableMExtension;
+}
+
+void Machine::initializeStackDiagnostics()
+{
+    _stackDiagnosticsAvailable = _ram.size() >= DEFAULT_RAM_SIZE;
+    _stackTrackingActive = false;
+    _stackGuardViolated = false;
+    _minimumStackPointer = DEFAULT_STACK_TOP;
+    if (!_stackDiagnosticsAvailable)
+    {
+        return;
+    }
+
+    const std::size_t guardOffset = STACK_GUARD_BASE - RAM_BASE;
+    const std::size_t stackOffset = DEFAULT_STACK_BOTTOM - RAM_BASE;
+    std::fill_n(_ram.begin() + guardOffset, STACK_GUARD_SIZE, STACK_GUARD_BYTE);
+    std::fill_n(_ram.begin() + stackOffset, DEFAULT_STACK_SIZE, STACK_FILL_BYTE);
+}
+
+bool Machine::observeStackPointer()
+{
+    if (!_stackDiagnosticsAvailable)
+    {
+        return true;
+    }
+
+    const uint32_t stackPointer = _registers[2];
+    if (!_stackTrackingActive)
+    {
+        if (stackPointer != DEFAULT_STACK_TOP)
+        {
+            return true;
+        }
+        _stackTrackingActive = true;
+    }
+
+    if (stackPointer < DEFAULT_STACK_BOTTOM || stackPointer > DEFAULT_STACK_TOP)
+    {
+        _stackGuardViolated = true;
+        return fail("Stack pointer left the reserved 1 MiB region: " + hexValue(stackPointer));
+    }
+    _minimumStackPointer = std::min(_minimumStackPointer, stackPointer);
+    return true;
 }
 
 bool Machine::readCsr(const uint32_t address, uint32_t& value)
@@ -1078,6 +1165,11 @@ bool Machine::writeMemory(const uint32_t address, const unsigned width, const ui
     const uint64_t end = static_cast<uint64_t>(address) + width;
     if (address >= RAM_BASE && end <= static_cast<uint64_t>(RAM_BASE) + _ram.size())
     {
+        if (_stackDiagnosticsAvailable && address < DEFAULT_STACK_BOTTOM && end > STACK_GUARD_BASE)
+        {
+            _stackGuardViolated = true;
+            return fail("Write to stack guard at " + hexValue(address));
+        }
         uint8_t* destination = _ram.data() + (address - RAM_BASE);
         for (unsigned i = 0; i < width; ++i)
         {
@@ -1920,6 +2012,10 @@ bool Machine::step()
     ++_statistics.cycles;
     tickDevices();
     advanceIdleCycles(idleCyclesAfterInstruction);
+    if (succeeded)
+    {
+        succeeded = observeStackPointer();
+    }
     if (succeeded && _framePresentationPending)
     {
         _statistics.frameInstructions.push_back(_statistics.instructions - _lastFrameInstruction);

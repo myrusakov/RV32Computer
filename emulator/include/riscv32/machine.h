@@ -118,6 +118,13 @@ constexpr uint32_t STORAGE_ERROR_OUT_OF_RANGE = 5U;
 constexpr uint32_t STORAGE_ERROR_DATA_UNAVAILABLE = 6U;
 constexpr uint32_t RAM_BASE = 0x80000000U;
 constexpr std::size_t DEFAULT_RAM_SIZE = 128U * 1024U * 1024U;
+constexpr uint32_t DEFAULT_STACK_SIZE = 1U * 1024U * 1024U;
+constexpr uint32_t STACK_GUARD_SIZE = 4U * 1024U;
+constexpr uint32_t DEFAULT_STACK_TOP = RAM_BASE + static_cast<uint32_t>(DEFAULT_RAM_SIZE);
+constexpr uint32_t DEFAULT_STACK_BOTTOM = DEFAULT_STACK_TOP - DEFAULT_STACK_SIZE;
+constexpr uint32_t STACK_GUARD_BASE = DEFAULT_STACK_BOTTOM - STACK_GUARD_SIZE;
+constexpr uint8_t STACK_FILL_BYTE = 0xa5U;
+constexpr uint8_t STACK_GUARD_BYTE = 0xd3U;
 
 enum class StopReason
 {
@@ -266,6 +273,10 @@ class Machine
     const std::vector<uint8_t>& framebuffer() const;
     uint32_t paletteColor(std::size_t index) const;
     uint64_t storageSectorCount() const;
+    bool stackDiagnosticsAvailable() const;
+    bool stackTrackingActive() const;
+    uint64_t stackHighWaterBytes() const;
+    bool stackGuardIntact() const;
     StopReason stopReason() const;
     const std::string& error() const;
     bool mExtensionEnabled() const;
@@ -294,6 +305,8 @@ class Machine
     void setStorageError(uint32_t error);
     void tickStorage();
     void completeStorage();
+    void initializeStackDiagnostics();
+    bool observeStackPointer();
     uint64_t virtualMicroseconds() const;
 
     std::array<uint32_t, 32> _registers{};
@@ -354,5 +367,9 @@ class Machine
     bool _storageInterruptPending = false;
     uint8_t _storagePioData = 0;
     bool _storagePioDataReady = false;
+    bool _stackDiagnosticsAvailable = false;
+    bool _stackTrackingActive = false;
+    bool _stackGuardViolated = false;
+    uint32_t _minimumStackPointer = DEFAULT_STACK_TOP;
 };
 } // namespace riscv32

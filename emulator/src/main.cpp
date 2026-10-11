@@ -397,6 +397,20 @@ void printStatistics(const riscv32::Machine& machine, const Options& options, co
     printMetric(output, "Branches", stats.branches);
     printMetric(output, "Branches taken", stats.branchesTaken);
 
+    if (machine.stackDiagnosticsAvailable())
+    {
+        printSection(output, "Stack");
+        printMetric(output, "Reserved bytes", riscv32::DEFAULT_STACK_SIZE);
+        printMetric(output, "Guard bytes", riscv32::STACK_GUARD_SIZE);
+        printMetric(output, "Tracking", machine.stackTrackingActive() ? "active" : "not started");
+        printMetric(output, "High-water bytes", machine.stackHighWaterBytes());
+        output << std::fixed << std::setprecision(2);
+        printMetric(output, "High-water percent",
+                    100.0 * ratio(machine.stackHighWaterBytes(), riscv32::DEFAULT_STACK_SIZE));
+        output << std::defaultfloat;
+        printMetric(output, "Guard", machine.stackGuardIntact() ? "intact" : "VIOLATED");
+    }
+
     if (stats.keyboardEvents != 0U || stats.keyboardEventsDropped != 0U || stats.mouseEvents != 0U)
     {
         printSection(output, "Input");
@@ -510,7 +524,7 @@ bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machin
     const riscv32::Statistics& stats = machine.statistics();
     const SampleSummary frameInstructions = summarizeSamples(stats.frameInstructions);
     const SampleSummary frameCycles = summarizeSamples(stats.frameCycles);
-    output << std::setprecision(17) << "{\n  \"schema_version\": 7,\n  \"program\": ";
+    output << std::setprecision(17) << "{\n  \"schema_version\": 8,\n  \"program\": ";
     writeJsonString(output, options.elfPath);
     output << ",\n  \"configuration\": {\n    \"clock_hz\": " << options.clockHz
            << ",\n    \"ram_bytes\": " << options.ramSize << ",\n    \"disk_image\": ";
@@ -576,6 +590,14 @@ bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machin
         << ",\n    \"framebuffer_writes\": " << stats.framebufferWrites
         << ",\n    \"framebuffer_read_bytes\": " << stats.framebufferReadBytes
         << ",\n    \"framebuffer_written_bytes\": " << stats.framebufferWrittenBytes
+        << "\n  },\n  \"stack\": {\n    \"diagnostics_available\": "
+        << (machine.stackDiagnosticsAvailable() ? "true" : "false")
+        << ",\n    \"tracking_active\": " << (machine.stackTrackingActive() ? "true" : "false")
+        << ",\n    \"reserved_bytes\": " << riscv32::DEFAULT_STACK_SIZE
+        << ",\n    \"guard_bytes\": " << riscv32::STACK_GUARD_SIZE
+        << ",\n    \"high_water_bytes\": " << machine.stackHighWaterBytes()
+        << ",\n    \"high_water_ratio\": " << ratio(machine.stackHighWaterBytes(), riscv32::DEFAULT_STACK_SIZE)
+        << ",\n    \"guard_intact\": " << (machine.stackGuardIntact() ? "true" : "false")
         << "\n  },\n  \"blitter\": {\n    \"commands\": " << stats.blitterCommands
         << ",\n    \"fill_commands\": " << stats.blitterFillCommands
         << ",\n    \"copy_commands\": " << stats.blitterCopyCommands

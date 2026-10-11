@@ -81,10 +81,19 @@ the guest C or assembly sources.
 
 The `riscv32-cpp-runtime-test` target is the first C++17 guest. Startup code
 clears BSS and invokes functions from `.init_array`, so global constructors run
-before `main`. The linker reserves the top 64 KiB of RAM for the stack and
-exports the remaining area after static data as the heap. The small single-core
-runtime provides a coalescing first-fit allocator, `malloc`, `calloc`, `realloc`,
-`free`, and scalar/array `new` and `delete`.
+before `main`. The linker reserves the top 1 MiB of RAM for the stack and a
+separate 4 KiB guard immediately below it, then exports the remaining area
+after static data as the heap. The small single-core runtime provides a
+coalescing first-fit allocator, `malloc`, `calloc`, `realloc`, `free`, and
+scalar/array `new` and `delete`.
+
+On reset, the emulator fills the reserved stack and guard with distinct host-side
+patterns; this costs no virtual guest instructions. Once startup loads `sp` with
+`0x88000000`, the emulator tracks its lowest value and combines that with the
+changed-pattern boundary to report stack high-water usage. Crossing the 1 MiB
+limit or writing into the guard stops execution with a fault instead of silently
+corrupting the heap. Console and JSON statistics include the reserved size,
+high-water value and guard state.
 
 The test exercises a global constructor, dynamic arrays, repeated allocation
 and reuse, destructors, inheritance and virtual dispatch. It deliberately uses

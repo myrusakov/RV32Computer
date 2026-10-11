@@ -17,9 +17,11 @@ current emulator contract.
   software; optimized guest builds therefore remain valid for the base ISA.
 - Bare-metal C++ startup invokes global constructors. A first-fit coalescing
   heap supplies C allocation functions and scalar/array `new` and `delete`,
-  with the upper 64 KiB of RAM reserved for the stack. A target C++ standard
-  library is intentionally not reimplemented and remains a toolchain
-  dependency for fheroes2.
+  with the upper 1 MiB of RAM reserved for the stack and a 4 KiB diagnostic
+  guard below it. The emulator tracks stack high-water usage and faults on
+  guard crossing; this is a development aid rather than required hardware. A
+  target C++ standard library is intentionally not reimplemented and remains a
+  toolchain dependency for fheroes2.
 - Bare-metal guest software has a read-only FAT32 layer over the block-storage
   MMIO contract. It currently supports a volume without an MBR, root-directory
   8.3 lookup and multi-cluster file reads.

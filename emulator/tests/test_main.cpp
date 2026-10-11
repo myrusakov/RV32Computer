@@ -837,6 +837,39 @@ void testElfAndUartIntegration()
     CHECK(machine.debugRead32(static_cast<uint32_t>(program.size())) == 0U);
 }
 
+void testStackDiagnostics()
+{
+    constexpr uint32_t loadStackTopIntoSp = 0x88000137U;
+    riscv32::Machine machine;
+    loadAndReset(machine, words({loadStackTopIntoSp, encodeI(-64, 2, 0, 2), encodeS(0, 0, 2, 2), 0x00100073U}));
+    while (machine.step())
+    {
+    }
+
+    CHECK(machine.stopReason() == riscv32::StopReason::ebreak);
+    CHECK(machine.stackDiagnosticsAvailable());
+    CHECK(machine.stackTrackingActive());
+    CHECK(machine.stackHighWaterBytes() == 64U);
+    CHECK(machine.stackGuardIntact());
+
+    loadAndReset(machine, words({loadStackTopIntoSp, encodeI(0, 0, 0, 0)}));
+    CHECK(machine.step());
+    machine.setRegister(2, riscv32::DEFAULT_STACK_BOTTOM - 4U);
+    CHECK(!machine.step());
+    CHECK(machine.stopReason() == riscv32::StopReason::fault);
+    CHECK(machine.error().find("Stack pointer left") != std::string::npos);
+    CHECK(!machine.stackGuardIntact());
+
+    loadAndReset(machine, words({loadStackTopIntoSp, encodeS(0, 3, 1, 2)}));
+    machine.setRegister(1, riscv32::STACK_GUARD_BASE);
+    machine.setRegister(3, 0x12345678U);
+    CHECK(machine.step());
+    CHECK(!machine.step());
+    CHECK(machine.stopReason() == riscv32::StopReason::fault);
+    CHECK(machine.error().find("stack guard") != std::string::npos);
+    CHECK(!machine.stackGuardIntact());
+}
+
 void testFaults()
 {
     riscv32::Machine misaligned(4096);
@@ -880,6 +913,7 @@ int main()
     testBlockStorageInterrupt();
     testInputController();
     testElfAndUartIntegration();
+    testStackDiagnostics();
     testFaults();
 
     if (failures != 0)

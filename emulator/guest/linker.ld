@@ -43,6 +43,9 @@ SECTIONS
     . = ALIGN(16);
     __heap_start = .;
     __stack_top = ORIGIN(RAM) + LENGTH(RAM);
-    __heap_end = __stack_top - 64K;
+    __stack_bottom = __stack_top - 1M;
+    __stack_guard_end = __stack_bottom;
+    __stack_guard_start = __stack_guard_end - 4K;
+    __heap_end = __stack_guard_start;
     ASSERT(__heap_start <= __heap_end, "RAM data overlaps the reserved stack")
 }
