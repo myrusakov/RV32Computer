@@ -41,8 +41,28 @@ if(WIN32)
 endif()
 riscv32_enable_warnings(riscv32-emulator)
 
-find_program(RISCV_GCC NAMES riscv64-unknown-elf-gcc riscv32-unknown-elf-gcc)
-find_program(RISCV_GXX NAMES riscv64-unknown-elf-g++ riscv32-unknown-elf-g++)
+set(RISCV32_GUEST_TOOLCHAIN_ROOT "" CACHE PATH "Root directory of an optional RISC-V bare-metal toolchain")
+if(NOT RISCV32_GUEST_TOOLCHAIN_ROOT)
+    file(GLOB local_riscv_compilers
+        "${CMAKE_CURRENT_SOURCE_DIR}/../.tools/xpack-riscv-none-elf-gcc-*/bin/riscv-none-elf-gcc.exe")
+    if(local_riscv_compilers)
+        list(SORT local_riscv_compilers COMPARE NATURAL ORDER DESCENDING)
+        list(GET local_riscv_compilers 0 local_riscv_compiler)
+        get_filename_component(local_riscv_bin_dir "${local_riscv_compiler}" DIRECTORY)
+        get_filename_component(RISCV32_GUEST_TOOLCHAIN_ROOT "${local_riscv_bin_dir}" DIRECTORY)
+        message(STATUS "Using project-local RISC-V toolchain: ${RISCV32_GUEST_TOOLCHAIN_ROOT}")
+    endif()
+endif()
+
+set(riscv_toolchain_hints)
+if(RISCV32_GUEST_TOOLCHAIN_ROOT)
+    list(APPEND riscv_toolchain_hints "${RISCV32_GUEST_TOOLCHAIN_ROOT}/bin")
+endif()
+
+find_program(RISCV_GCC NAMES riscv-none-elf-gcc riscv64-unknown-elf-gcc riscv32-unknown-elf-gcc
+    HINTS ${riscv_toolchain_hints})
+find_program(RISCV_GXX NAMES riscv-none-elf-g++ riscv64-unknown-elf-g++ riscv32-unknown-elf-g++
+    HINTS ${riscv_toolchain_hints})
 find_program(RISCV_CLANG NAMES clang)
 find_program(RISCV_CLANGXX NAMES clang++)
 find_program(RISCV_LLD NAMES ld.lld)
@@ -63,7 +83,7 @@ endif()
 
 if(RISCV_GUEST_COMPILER)
     function(riscv32_add_guest target_name output_name guest_isa)
-        cmake_parse_arguments(GUEST "" "COMPILER" "SOURCES;OPTIONS" ${ARGN})
+        cmake_parse_arguments(GUEST "HOSTED_CXX" "COMPILER;LINKER_SCRIPT" "SOURCES;OPTIONS;INCLUDE_DIRECTORIES;LIBRARIES" ${ARGN})
         if(NOT GUEST_SOURCES)
             message(FATAL_ERROR "riscv32_add_guest(${target_name}) requires SOURCES")
         endif()
@@ -71,6 +91,15 @@ if(RISCV_GUEST_COMPILER)
             set(guest_compiler ${GUEST_COMPILER})
         else()
             set(guest_compiler ${RISCV_GUEST_COMPILER})
+        endif()
+        if(GUEST_LINKER_SCRIPT)
+            if(IS_ABSOLUTE "${GUEST_LINKER_SCRIPT}")
+                set(guest_linker_script "${GUEST_LINKER_SCRIPT}")
+            else()
+                set(guest_linker_script "${CMAKE_CURRENT_SOURCE_DIR}/${GUEST_LINKER_SCRIPT}")
+            endif()
+        else()
+            set(guest_linker_script "${CMAKE_CURRENT_SOURCE_DIR}/guest/linker.ld")
         endif()
         set(guest_source_paths)
         foreach(source_file IN LISTS GUEST_SOURCES)
@@ -80,6 +109,16 @@ if(RISCV_GUEST_COMPILER)
                 list(APPEND guest_source_paths "${CMAKE_CURRENT_SOURCE_DIR}/${source_file}")
             endif()
         endforeach()
+
+        set(guest_include_options)
+        foreach(include_directory IN LISTS GUEST_INCLUDE_DIRECTORIES)
+            list(APPEND guest_include_options "-I${include_directory}")
+        endforeach()
+
+        set(guest_language_options -ffreestanding)
+        if(GUEST_HOSTED_CXX)
+            set(guest_language_options)
+        endif()
 
         set(output_path ${CMAKE_CURRENT_BINARY_DIR}/guest/${output_name}.elf)
         set(temp_path ${CMAKE_CURRENT_BINARY_DIR}/guest/tmp/${output_name})
@@ -94,16 +133,18 @@ if(RISCV_GUEST_COMPILER)
                 ${RISCV_GUEST_TARGET_OPTIONS}
                 -march=${guest_isa} -mabi=ilp32 -mcmodel=medany -msmall-data-limit=0
                 ${RISCV32_GUEST_OPTIMIZATION}
-                -ffreestanding -fno-pic -fno-pie -nostdlib
+                ${guest_language_options} -fno-pic -fno-pie -nostdlib
                 -ffunction-sections -fdata-sections
+                ${guest_include_options}
                 ${GUEST_OPTIONS}
                 -Wl,--gc-sections -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/guest/${output_name}.map
-                -T ${CMAKE_CURRENT_SOURCE_DIR}/guest/linker.ld
+                -T ${guest_linker_script}
                 ${CMAKE_CURRENT_SOURCE_DIR}/guest/start.S
                 ${CMAKE_CURRENT_SOURCE_DIR}/guest/runtime.S
                 ${guest_source_paths}
+                ${GUEST_LIBRARIES}
                 -o ${output_path}
-            DEPENDS guest/linker.ld guest/start.S guest/runtime.S ${guest_source_paths}
+            DEPENDS ${guest_linker_script} guest/start.S guest/runtime.S ${guest_source_paths}
             VERBATIM
         )
         add_custom_target(${target_name} DEPENDS ${output_path})
@@ -120,6 +161,31 @@ if(RISCV_GUEST_COMPILER)
             COMPILER ${RISCV_GUEST_CXX_COMPILER}
             SOURCES guest/cpp_runtime_test.cpp guest/cpp_runtime.cpp guest/heap.cpp
             OPTIONS -std=c++17 -fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-use-cxa-atexit)
+
+        execute_process(
+            COMMAND ${RISCV_GUEST_CXX_COMPILER} -march=rv32i -mabi=ilp32 -print-file-name=libstdc++.a
+            OUTPUT_VARIABLE RISCV32_LIBSTDCXX
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+        )
+        if(IS_ABSOLUTE "${RISCV32_LIBSTDCXX}" AND EXISTS "${RISCV32_LIBSTDCXX}" AND
+           EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/src/engine/image.cpp")
+            set(FHEROES2_ENGINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/src/engine")
+            riscv32_add_guest(riscv32-fheroes2-image-benchmark fheroes2-image-benchmark rv32i
+                HOSTED_CXX
+                COMPILER ${RISCV_GUEST_CXX_COMPILER}
+                LINKER_SCRIPT guest/ram_linker.ld
+                SOURCES
+                    guest/fheroes2_image_benchmark.cpp
+                    guest/cpp_runtime.cpp
+                    guest/heap.cpp
+                    guest/newlib_stubs.cpp
+                    ${FHEROES2_ENGINE_DIR}/image.cpp
+                INCLUDE_DIRECTORIES ${FHEROES2_ENGINE_DIR}
+                OPTIONS -std=c++17 -fno-builtin -fno-rtti -fno-threadsafe-statics -fno-use-cxa-atexit -Wl,--no-warn-rwx-segments
+                LIBRARIES -Wl,--start-group -lstdc++ -lsupc++ -lm -lc -lgcc -lnosys -Wl,--end-group)
+        else()
+            message(STATUS "RISC-V libstdc++ or fheroes2 source not found; the image benchmark target is unavailable")
+        endif()
     else()
         message(STATUS "RISC-V C++ compiler not found; the riscv32-cpp-runtime-test target is unavailable")
     endif()
@@ -283,6 +349,22 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
             TIMEOUT 5
         )
     endif()
+
+    if(TARGET riscv32-fheroes2-image-benchmark)
+        add_dependencies(riscv32-tests riscv32-fheroes2-image-benchmark)
+        add_test(
+            NAME riscv32-fheroes2-image-benchmark
+            COMMAND riscv32-emulator
+                ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2-image-benchmark.elf
+                --mhz unlimited
+                --max-instructions 200000000
+                --stats
+        )
+        set_tests_properties(riscv32-fheroes2-image-benchmark PROPERTIES
+            PASS_REGULAR_EXPRESSION "fheroes2 image benchmark OK"
+            TIMEOUT 30
+        )
+    endif()
 endif()
 
 find_program(CLANG_FORMAT_EXECUTABLE NAMES clang-format)
@@ -304,6 +386,8 @@ if(CLANG_FORMAT_EXECUTABLE)
         guest/cpp_runtime_test.cpp
         guest/cpp_runtime.cpp
         guest/heap.cpp
+        guest/fheroes2_image_benchmark.cpp
+        guest/newlib_stubs.cpp
         guest/timer_interrupt_demo.c
         guest/block_storage_demo.c
         guest/block_storage_interrupt_demo.c

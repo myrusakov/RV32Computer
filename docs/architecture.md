@@ -21,7 +21,10 @@ current emulator contract.
   guard below it. The emulator tracks stack high-water usage and faults on
   guard crossing; this is a development aid rather than required hardware. A
   target C++ standard library is intentionally not reimplemented and remains a
-  toolchain dependency for fheroes2.
+  toolchain dependency for fheroes2. The emulator build can use an external
+  RV32I/ILP32 Newlib and libstdc++ toolchain; the first integration benchmark
+  compiles the real fheroes2 `image.cpp`, including `std::vector` and the
+  original CPU `Blit` path.
 - Bare-metal guest software has a read-only FAT32 layer over the block-storage
   MMIO contract. It currently supports a volume without an MBR, root-directory
   8.3 lookup and multi-cluster file reads.
@@ -31,6 +34,10 @@ current emulator contract.
 
 - Boot ROM: 64 KiB starting at `0x00000000`.
 - RAM: 128 MiB starting at `0x80000000`.
+- Application ELFs may execute directly from RAM. The 64 KiB ROM layout remains
+  available for small standalone guests and future boot code; the fheroes2
+  image benchmark uses a RAM linker layout because real game code is larger
+  than the boot ROM.
 - Devices are controlled through memory-mapped I/O (MMIO).
 
 ## Current MMIO contract

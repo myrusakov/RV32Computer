@@ -6,10 +6,9 @@ extern "C" void free(void* pointer);
 
 namespace
 {
-[[noreturn]] void allocation_failed()
+[[noreturn]] void runtimeFailure(const char* message)
 {
     volatile uint32_t* const uart = reinterpret_cast<volatile uint32_t*>(0x10000000u);
-    const char* message = "C++ allocation failed\n";
     while (*message != '\0')
     {
         *uart = static_cast<uint8_t>(*message++);
@@ -19,6 +18,11 @@ namespace
     {
     }
 }
+
+[[noreturn]] void allocationFailed()
+{
+    runtimeFailure("C++ allocation failed\n");
+}
 } // namespace
 
 void* operator new(const size_t size)
@@ -27,7 +31,7 @@ void* operator new(const size_t size)
     {
         return pointer;
     }
-    allocation_failed();
+    allocationFailed();
 }
 
 void* operator new[](const size_t size)
@@ -57,5 +61,15 @@ void operator delete[](void* const pointer, const size_t) noexcept
 
 extern "C" [[noreturn]] void __cxa_pure_virtual()
 {
-    allocation_failed();
+    runtimeFailure("C++ pure virtual call\n");
+}
+
+extern "C" [[noreturn]] void abort()
+{
+    runtimeFailure("C++ abort\n");
+}
+
+extern "C" [[noreturn]] void __assert_func(const char*, int, const char*, const char*)
+{
+    runtimeFailure("C++ assertion failed\n");
 }

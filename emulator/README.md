@@ -50,6 +50,7 @@ the shared run configurations in the next menu:
 
 - `Hello RV32I`;
 - `C++ runtime`;
+- `fheroes2 image benchmark`;
 - `Framebuffer RV32I`;
 - `Blitter CPU baseline`;
 - `Blitter accelerated`;
@@ -109,6 +110,45 @@ RISC-V C++, but does not contain RISC-V libc++ headers or libraries. Therefore
 containers such as `std::vector` and `std::string` are not faked by this project.
 A real RV32 bare-metal C++ standard library/toolchain is still required before
 fheroes2 sources that depend on the STL can be linked.
+
+## RISC-V C++ toolchain and fheroes2 image benchmark
+
+The `riscv32-fheroes2-image-benchmark` target compiles the real
+`fheroes2/src/engine/image.cpp` file from the checked-out submodule. It uses
+`fheroes2::Image`, `std::vector`, dynamic allocation and the original CPU
+`Blit` implementation to draw four deterministic 640 x 480 frames. Each frame
+is copied to the emulated framebuffer and presented; a checksum of the final
+image protects the benchmark from silent rendering regressions.
+
+This target needs a complete RV32I/ILP32 C++ standard library, not only Clang's
+code generator. On Windows, install the pinned portable xPack toolchain into
+the ignored project-local `.tools` directory:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/install_riscv_toolchain.ps1
+```
+
+The download is about 444 MiB. The script verifies its SHA-256, extracts it and
+deletes the archive. CMake discovers the extracted compiler automatically. An
+existing installation can instead be selected with
+`-DRISCV32_GUEST_TOOLCHAIN_ROOT=C:/path/to/toolchain` or by putting
+`riscv-none-elf-g++` on `PATH`.
+
+The benchmark is linked at `0x80000000` and runs from RAM. The 64 KiB ROM is
+appropriate for future boot code, but is not large enough for an unoptimized
+game executable. Run the Release profile for meaningful instruction counts:
+
+```powershell
+cmake --preset release
+cmake --build cmake-build-release --target riscv32-fheroes2-image-benchmark
+cmake-build-release/riscv32-emulator.exe `
+  cmake-build-release/guest/fheroes2-image-benchmark.elf `
+  --mhz 10 --turbo --stats --window
+```
+
+This is a CPU rendering baseline. It does not call the emulator blitter yet,
+so later platform integration can compare unchanged fheroes2 rendering with an
+accelerated backend.
 
 ## Guest example
 
