@@ -602,6 +602,8 @@ void testBlockStorage()
                               (static_cast<uint32_t>(image[sourceOffset + 3U]) << 24U);
     CHECK(machine.debugRead32(destination) == expected);
     CHECK(machine.statistics().storageReadCommands == 1U);
+    CHECK(machine.statistics().storageDmaReadCommands == 1U);
+    CHECK(machine.statistics().storagePioReadCommands == 0U);
     CHECK(machine.statistics().storageCompletedCommands == 1U);
     CHECK(machine.statistics().storageSectorsRead == 1U);
     CHECK(machine.statistics().storageBytesRead == riscv32::STORAGE_SECTOR_SIZE);
@@ -618,6 +620,59 @@ void testBlockStorage()
     CHECK(noMedia.registerValue(3) == riscv32::STORAGE_STATUS_ERROR);
     CHECK(noMedia.registerValue(4) == riscv32::STORAGE_ERROR_NO_MEDIA);
     CHECK(noMedia.statistics().storageErrors == 1U);
+}
+
+void testBlockStoragePio()
+{
+    std::vector<uint8_t> image(2U * riscv32::STORAGE_SECTOR_SIZE);
+    for (std::size_t i = 0U; i < image.size(); ++i)
+    {
+        image[i] = static_cast<uint8_t>((i * 41U + 13U) & 0xffU);
+    }
+
+    riscv32::Machine machine(4096);
+    machine.mountStorageImage(image);
+    loadAndReset(machine, words({encodeS(0, 2, 1, 2), encodeS(4, 3, 1, 2), encodeS(12, 4, 1, 2), encodeS(16, 5, 1, 2),
+                                 encodeI(20, 1, 2, 8, 0x03), encodeI(riscv32::STORAGE_STATUS_DATA_READY, 8, 7, 9),
+                                 encodeB(-8, 0, 9, 0), encodeI(48, 1, 2, 10, 0x03), encodeS(0, 10, 6, 0),
+                                 encodeI(1, 6, 0, 6), encodeI(-1, 7, 0, 7), encodeB(-28, 0, 7, 1),
+                                 encodeI(52, 1, 2, 11, 0x03), encodeI(20, 1, 2, 12, 0x03), 0x00100073U}));
+    constexpr uint32_t destination = riscv32::RAM_BASE + 512U;
+    machine.setRegister(1, riscv32::STORAGE_BASE);
+    machine.setRegister(2, 1U);
+    machine.setRegister(4, 1U);
+    machine.setRegister(5, riscv32::STORAGE_COMMAND_READ_PIO);
+    machine.setRegister(6, destination);
+    machine.setRegister(7, riscv32::STORAGE_SECTOR_SIZE);
+
+    for (int i = 0; i < 10000 && machine.step(); ++i)
+    {
+    }
+
+    if (machine.stopReason() != riscv32::StopReason::ebreak)
+    {
+        std::cerr << "PIO test stopped at pc=" << machine.programCounter() << ": " << machine.error() << '\n';
+    }
+    CHECK(machine.stopReason() == riscv32::StopReason::ebreak);
+    CHECK(machine.registerValue(11) == 0U);
+    CHECK(machine.registerValue(12) == riscv32::STORAGE_STATUS_PRESENT);
+    const std::size_t sourceOffset = riscv32::STORAGE_SECTOR_SIZE;
+    for (std::size_t offset = 0U; offset < riscv32::STORAGE_SECTOR_SIZE; offset += sizeof(uint32_t))
+    {
+        const uint32_t expected = static_cast<uint32_t>(image[sourceOffset + offset]) |
+                                  (static_cast<uint32_t>(image[sourceOffset + offset + 1U]) << 8U) |
+                                  (static_cast<uint32_t>(image[sourceOffset + offset + 2U]) << 16U) |
+                                  (static_cast<uint32_t>(image[sourceOffset + offset + 3U]) << 24U);
+        CHECK(machine.debugRead32(destination + static_cast<uint32_t>(offset)) == expected);
+    }
+    CHECK(machine.statistics().storageReadCommands == 1U);
+    CHECK(machine.statistics().storageDmaReadCommands == 0U);
+    CHECK(machine.statistics().storagePioReadCommands == 1U);
+    CHECK(machine.statistics().storageCompletedCommands == 1U);
+    CHECK(machine.statistics().storageSectorsRead == 1U);
+    CHECK(machine.statistics().storageBytesRead == riscv32::STORAGE_SECTOR_SIZE);
+    CHECK(machine.statistics().storageCyclesBusy > riscv32::STORAGE_SECTOR_SIZE);
+    CHECK(machine.statistics().storageErrors == 0U);
 }
 
 void testBlockStorageInterrupt()
@@ -821,6 +876,7 @@ int main()
     testDisplay();
     testBlitter();
     testBlockStorage();
+    testBlockStoragePio();
     testBlockStorageInterrupt();
     testInputController();
     testElfAndUartIntegration();

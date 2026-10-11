@@ -20,7 +20,8 @@ Implemented in v0.1:
 - 640 x 480, 8-bit indexed framebuffer with a 256-color palette;
 - keyboard event queue and polled mouse state;
 - asynchronous rectangle fill, copy and transparent-copy blitter;
-- read-only asynchronous block storage backed by a host disk image;
+- read-only block storage backed by a host disk image, with comparable DMA and
+  byte-wide PIO transfer modes;
 - a small guest-side read-only FAT32 driver with root-directory and cluster-chain
   traversal;
 - unlimited or any positive integer MHz pacing mode;
@@ -55,6 +56,7 @@ the shared run configurations in the next menu:
 - `Block storage`;
 - `Block storage interrupts`;
 - `FAT32 demo`;
+- `FAT32 PIO`;
 - `Input RV32I`;
 - `Framebuffer RV32IM`.
 
@@ -155,11 +157,14 @@ build/riscv32-emulator.exe build/guest/block-storage-interrupt-demo.elf --disk b
 
 The FAT32 demo mounts a generated 33 MiB FAT32 image, finds the 8.3 file
 `HEROES.TXT` in the root directory and reads its 1,300 bytes through a
-three-cluster FAT chain:
+three-cluster FAT chain. The DMA and PIO targets run exactly the same filesystem
+code and data workload:
 
 ```powershell
 cmake --build build --target riscv32-fat32-demo
 build/riscv32-emulator.exe build/guest/fat32-demo.elf --disk build/guest/fat32-test.img --mhz 10 --turbo --stats
+cmake --build build --target riscv32-fat32-pio-demo
+build/riscv32-emulator.exe build/guest/fat32-pio-demo.elf --disk build/guest/fat32-test.img --mhz 10 --turbo --stats
 ```
 
 The blitter benchmark has CPU-only and accelerated builds generated from the
@@ -340,25 +345,36 @@ The asynchronous block controller uses 32-bit MMIO registers:
 | `0x10006004` | read/write | starting sector, high 32 bits |
 | `0x10006008` | read/write | destination byte address in RAM |
 | `0x1000600c` | read/write | number of sectors to read |
-| `0x10006010` | read/write | command: 1 reads sectors |
-| `0x10006014` | read | status: bit 0 present, bit 1 busy, bit 2 error |
+| `0x10006010` | read/write | command: 1 DMA read, 2 PIO read |
+| `0x10006014` | read | status: bit 0 present, bit 1 busy, bit 2 error, bit 3 PIO data ready |
 | `0x10006018` | read | sector size: 512 bytes |
 | `0x1000601c` | read | mounted sector count, low 32 bits |
 | `0x10006020` | read | mounted sector count, high 32 bits |
 | `0x10006024` | read | last error code |
 | `0x10006028` | read/write | completion interrupt enable: bit 0 |
 | `0x1000602c` | read/write | completion pending: bit 0; write 1 to acknowledge |
+| `0x10006030` | read | PIO data byte in bits 0-7; reading consumes it |
+| `0x10006034` | read | bytes remaining in the active PIO transfer |
 
 The error codes are 0 for none, 1 for no media, 2 for a command or register
 write while busy, 3 for an unknown command, 4 for a destination outside RAM,
-and 5 for a zero-length or out-of-range request. Issuing the next command clears
-the previous error before validating the new request.
+and 5 for a zero-length or out-of-range request. Code 6 means that the PIO data
+register was read when no byte was ready. Issuing the next command clears the
+previous error before validating the new request.
 
-A driver sets the starting sector, RAM destination and count, writes command 1,
-then polls the busy bit. The initial timing model transfers one byte per virtual
-CPU cycle, independently of instruction execution and the blitter. Statistics
-report started and completed reads, sectors, bytes, busy cycles and rejected
-requests.
+Command 1 is the experimental DMA path. A driver sets the starting sector, RAM
+destination and count, starts the command, and the controller writes one byte
+per virtual cycle directly to RAM while the CPU may do other work. This needs a
+second RAM port or bus arbitration in real hardware.
+
+Command 2 is the minimal PIO path. It deliberately contains only a one-byte
+latch: the controller sets `DATA_READY`, the CPU reads `PIO_DATA`, and the CPU
+stores that byte in RAM itself. The controller does not produce the next byte
+until the current one is consumed, so there is no hidden sector buffer and no
+RAM-bus master in the device. This resembles a small handshaked SD/SPI front
+end and is substantially easier to implement from simple logic, at the cost of
+many CPU instructions per sector. Statistics split DMA and PIO command counts
+so identical guests can be compared directly.
 
 Polling remains supported. Alternatively, the guest clears a stale pending
 bit, enables bit 0 at `0x10006028`, enables `MEIE` and global `MIE`, starts the
@@ -367,13 +383,17 @@ raises the machine external interrupt (`MEIP`). The handler must write 1 back
 to the pending register before `MRET`; otherwise the level-triggered interrupt
 is immediately taken again. A new storage command also clears stale completion
 pending state. There is no PLIC yet because storage is the only external
-interrupt source.
+interrupt source. Completion interrupts are most useful for DMA. A PIO transfer
+cannot finish while the CPU sleeps because each byte must be consumed by the
+CPU; it therefore uses polling for the data-ready handshake.
 
 ### Guest FAT32 layer
 
-`guest/block_storage.c` wraps the MMIO register sequence as a sector-read
-function. `guest/fat32.c` builds a filesystem layer on top of it. The current
-read-only FAT32 subset:
+`guest/block_storage.c` wraps both MMIO transfer modes behind the same
+sector-read function. Defining `BLOCK_STORAGE_USE_PIO` selects PIO at compile
+time; otherwise it uses DMA. `guest/fat32.c` builds a filesystem layer on top
+without knowing which transport was selected. The current read-only FAT32
+subset:
 
 - mounts a FAT32 volume stored directly in the image, without an MBR partition
   table;

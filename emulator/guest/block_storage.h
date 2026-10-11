@@ -14,6 +14,7 @@ int block_storage_read_succeeded(void);
 void block_storage_set_completion_interrupt_enabled(int enabled);
 int block_storage_completion_interrupt_pending(void);
 void block_storage_acknowledge_completion_interrupt(void);
+int block_storage_pio_read(uint32_t firstSector, uint32_t sectorCount, void* destination);
 int block_storage_read(uint32_t firstSector, uint32_t sectorCount, void* destination);
 
 #endif

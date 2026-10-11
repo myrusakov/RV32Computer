@@ -47,12 +47,15 @@ current emulator contract.
   destinations may reside in RAM or the framebuffer. The initial timing model
   transfers one fill byte per cycle and uses separate read/write cycles for
   copies while the CPU continues to run.
-- Read-only asynchronous block storage controller at `0x10006000`. A host raw
-  image models the future SD card. The guest selects 512-byte sectors and a RAM
-  destination, starts a read, and polls status while the controller transfers
-  one byte per virtual cycle. Optional completion-enable and write-one-to-clear
-  pending registers at offsets `0x28` and `0x2c` raise a machine external
-  interrupt, allowing the guest to wait with `WFI` instead of polling.
+- Read-only block storage controller at `0x10006000`. A host raw image models
+  the future SD card. Command 1 is an experimental DMA path that transfers one
+  byte per virtual cycle directly into RAM. Command 2 is the minimal hardware
+  baseline: a one-byte PIO latch with a data-ready handshake, from which the CPU
+  reads each byte and stores it in RAM. The PIO path needs no sector buffer and
+  makes the controller no RAM-bus master. Optional completion-enable and
+  write-one-to-clear pending registers at offsets `0x28` and `0x2c` raise a
+  machine external interrupt. DMA can be awaited with `WFI`; PIO must be
+  serviced by the CPU while data is arriving.
 
 The emulator exposes instruction, cycle and memory-access counters and can model
 unlimited or any positive integer MHz frequency. Real-time pacing is optional:

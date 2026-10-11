@@ -109,6 +109,8 @@ void Machine::reset(const uint32_t entryPoint)
     _storageBusy = false;
     _storageInterruptEnabled = false;
     _storageInterruptPending = false;
+    _storagePioData = 0U;
+    _storagePioDataReady = false;
     _stopReason = StopReason::none;
     _error.clear();
 }
@@ -183,6 +185,8 @@ void Machine::mountStorageImage(std::vector<uint8_t> image)
     _storageBusy = false;
     _storageInterruptEnabled = false;
     _storageInterruptPending = false;
+    _storagePioData = 0U;
+    _storagePioDataReady = false;
 }
 
 void Machine::setUartOutput(std::function<void(uint8_t)> output)
@@ -619,7 +623,7 @@ bool Machine::startStorage(const uint32_t command)
 
     _storageError = STORAGE_ERROR_NONE;
     _storageInterruptPending = false;
-    if (command != STORAGE_COMMAND_READ)
+    if (command != STORAGE_COMMAND_READ && command != STORAGE_COMMAND_READ_PIO)
     {
         setStorageError(STORAGE_ERROR_INVALID_COMMAND);
         return true;
@@ -638,7 +642,8 @@ bool Machine::startStorage(const uint32_t command)
 
     const uint64_t byteCount = static_cast<uint64_t>(_storageCount) * STORAGE_SECTOR_SIZE;
     const uint64_t destinationEnd = static_cast<uint64_t>(_storageDestination) + byteCount;
-    if (_storageDestination < RAM_BASE || destinationEnd > static_cast<uint64_t>(RAM_BASE) + _ram.size())
+    if (command == STORAGE_COMMAND_READ &&
+        (_storageDestination < RAM_BASE || destinationEnd > static_cast<uint64_t>(RAM_BASE) + _ram.size()))
     {
         setStorageError(STORAGE_ERROR_INVALID_BUFFER);
         return true;
@@ -647,7 +652,16 @@ bool Machine::startStorage(const uint32_t command)
     _storageActiveCommand = command;
     _storageTransferOffset = 0U;
     _storageBusy = true;
+    _storagePioDataReady = false;
     ++_statistics.storageReadCommands;
+    if (command == STORAGE_COMMAND_READ)
+    {
+        ++_statistics.storageDmaReadCommands;
+    }
+    else
+    {
+        ++_statistics.storagePioReadCommands;
+    }
     return true;
 }
 
@@ -659,6 +673,30 @@ void Machine::tickStorage()
     }
 
     ++_statistics.storageCyclesBusy;
+    const uint64_t byteCount = static_cast<uint64_t>(_storageCount) * STORAGE_SECTOR_SIZE;
+    if (_storageActiveCommand == STORAGE_COMMAND_READ_PIO)
+    {
+        if (_storagePioDataReady)
+        {
+            return;
+        }
+        if (_storageTransferOffset == byteCount)
+        {
+            completeStorage();
+            return;
+        }
+
+        const uint64_t sourceOffset = _storageSector * STORAGE_SECTOR_SIZE + _storageTransferOffset;
+        _storagePioData = _storageImage[static_cast<std::size_t>(sourceOffset)];
+        _storagePioDataReady = true;
+        ++_statistics.storageBytesRead;
+        if ((_storageTransferOffset + 1U) % STORAGE_SECTOR_SIZE == 0U)
+        {
+            ++_statistics.storageSectorsRead;
+        }
+        return;
+    }
+
     const uint64_t sourceOffset = _storageSector * STORAGE_SECTOR_SIZE + _storageTransferOffset;
     const uint64_t destinationOffset = static_cast<uint64_t>(_storageDestination - RAM_BASE) + _storageTransferOffset;
     _ram[static_cast<std::size_t>(destinationOffset)] = _storageImage[static_cast<std::size_t>(sourceOffset)];
@@ -669,14 +707,19 @@ void Machine::tickStorage()
         ++_statistics.storageSectorsRead;
     }
 
-    const uint64_t byteCount = static_cast<uint64_t>(_storageCount) * STORAGE_SECTOR_SIZE;
     if (_storageTransferOffset == byteCount)
     {
-        _storageBusy = false;
-        _storageActiveCommand = 0U;
-        _storageInterruptPending = true;
-        ++_statistics.storageCompletedCommands;
+        completeStorage();
     }
+}
+
+void Machine::completeStorage()
+{
+    _storageBusy = false;
+    _storageActiveCommand = 0U;
+    _storagePioDataReady = false;
+    _storageInterruptPending = true;
+    ++_statistics.storageCompletedCommands;
 }
 
 uint64_t Machine::virtualMicroseconds() const
@@ -975,6 +1018,10 @@ bool Machine::readMemory(const uint32_t address, const unsigned width, uint32_t&
             {
                 value |= STORAGE_STATUS_ERROR;
             }
+            if (_storagePioDataReady)
+            {
+                value |= STORAGE_STATUS_DATA_READY;
+            }
             break;
         case STORAGE_SECTOR_SIZE_REGISTER:
             value = STORAGE_SECTOR_SIZE;
@@ -993,6 +1040,23 @@ bool Machine::readMemory(const uint32_t address, const unsigned width, uint32_t&
             break;
         case STORAGE_INTERRUPT_STATUS:
             value = _storageInterruptPending ? STORAGE_INTERRUPT_COMPLETION : 0U;
+            break;
+        case STORAGE_PIO_DATA:
+            if (_storageActiveCommand != STORAGE_COMMAND_READ_PIO || !_storagePioDataReady)
+            {
+                value = 0U;
+                setStorageError(STORAGE_ERROR_DATA_UNAVAILABLE);
+                break;
+            }
+            value = _storagePioData;
+            _storagePioDataReady = false;
+            ++_storageTransferOffset;
+            break;
+        case STORAGE_PIO_REMAINING:
+            value = _storageActiveCommand == STORAGE_COMMAND_READ_PIO
+                        ? static_cast<uint32_t>(static_cast<uint64_t>(_storageCount) * STORAGE_SECTOR_SIZE -
+                                                _storageTransferOffset)
+                        : 0U;
             break;
         default:
             return fail("Read from unknown storage register " + hexValue(address));
@@ -1167,7 +1231,8 @@ bool Machine::writeMemory(const uint32_t address, const unsigned width, const ui
             return fail("Storage registers require 32-bit writes");
         }
         if (address == STORAGE_STATUS || address == STORAGE_SECTOR_SIZE_REGISTER ||
-            address == STORAGE_SECTOR_COUNT_LOW || address == STORAGE_SECTOR_COUNT_HIGH || address == STORAGE_ERROR)
+            address == STORAGE_SECTOR_COUNT_LOW || address == STORAGE_SECTOR_COUNT_HIGH || address == STORAGE_ERROR ||
+            address == STORAGE_PIO_DATA || address == STORAGE_PIO_REMAINING)
         {
             return fail("Write to read-only storage register at " + hexValue(address));
         }
@@ -1767,7 +1832,8 @@ bool Machine::step()
             {
                 nextWakeCycle = _timerCompare;
             }
-            if ((_mstatus & MSTATUS_MIE) != 0U && (_mie & MIE_MEIE) != 0U && _storageInterruptEnabled && _storageBusy)
+            if ((_mstatus & MSTATUS_MIE) != 0U && (_mie & MIE_MEIE) != 0U && _storageInterruptEnabled && _storageBusy &&
+                _storageActiveCommand == STORAGE_COMMAND_READ)
             {
                 const uint64_t byteCount = static_cast<uint64_t>(_storageCount) * STORAGE_SECTOR_SIZE;
                 const uint64_t remainingCycles = byteCount - _storageTransferOffset;

@@ -132,6 +132,10 @@ if(RISCV_GUEST_COMPILER)
     riscv32_add_guest(riscv32-fat32-demo fat32-demo rv32i
         SOURCES guest/fat32_demo.c guest/fat32.c guest/block_storage.c)
     add_dependencies(riscv32-fat32-demo riscv32-fat32-test-image)
+    riscv32_add_guest(riscv32-fat32-pio-demo fat32-pio-demo rv32i
+        SOURCES guest/fat32_demo.c guest/fat32.c guest/block_storage.c
+        OPTIONS -DBLOCK_STORAGE_USE_PIO=1)
+    add_dependencies(riscv32-fat32-pio-demo riscv32-fat32-test-image)
 
     # This target is deliberately separate from the RV32I baseline. Its ELF
     # requires the emulator's explicit --enable-m option.
@@ -151,7 +155,8 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
 
     if(TARGET riscv32-runtime-test)
         add_dependencies(riscv32-tests riscv32-runtime-test riscv32-blitter-demo riscv32-timer-interrupt-demo
-            riscv32-block-storage-demo riscv32-block-storage-interrupt-demo riscv32-fat32-demo)
+            riscv32-block-storage-demo riscv32-block-storage-interrupt-demo riscv32-fat32-demo
+            riscv32-fat32-pio-demo)
         add_test(
             NAME riscv32-runtime-test
             COMMAND riscv32-emulator
@@ -224,6 +229,19 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
                 --stats
         )
         set_tests_properties(riscv32-fat32-demo PROPERTIES
+            PASS_REGULAR_EXPRESSION "FAT32 file read OK"
+            TIMEOUT 5
+        )
+        add_test(
+            NAME riscv32-fat32-pio-demo
+            COMMAND riscv32-emulator
+                ${CMAKE_CURRENT_BINARY_DIR}/guest/fat32-pio-demo.elf
+                --disk ${RISCV32_FAT32_TEST_IMAGE}
+                --mhz unlimited
+                --max-instructions 1000000
+                --stats
+        )
+        set_tests_properties(riscv32-fat32-pio-demo PROPERTIES
             PASS_REGULAR_EXPRESSION "FAT32 file read OK"
             TIMEOUT 5
         )

@@ -429,6 +429,8 @@ void printStatistics(const riscv32::Machine& machine, const Options& options, co
         printMetric(output, "Mounted sectors", machine.storageSectorCount());
         printMetric(output, "Sector size", riscv32::STORAGE_SECTOR_SIZE);
         printMetric(output, "Read commands", stats.storageReadCommands);
+        printMetric(output, "DMA read commands", stats.storageDmaReadCommands);
+        printMetric(output, "PIO read commands", stats.storagePioReadCommands);
         printMetric(output, "Completed commands", stats.storageCompletedCommands);
         printMetric(output, "Sectors read", stats.storageSectorsRead);
         printMetric(output, "Bytes read", stats.storageBytesRead);
@@ -508,7 +510,7 @@ bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machin
     const riscv32::Statistics& stats = machine.statistics();
     const SampleSummary frameInstructions = summarizeSamples(stats.frameInstructions);
     const SampleSummary frameCycles = summarizeSamples(stats.frameCycles);
-    output << std::setprecision(17) << "{\n  \"schema_version\": 6,\n  \"program\": ";
+    output << std::setprecision(17) << "{\n  \"schema_version\": 7,\n  \"program\": ";
     writeJsonString(output, options.elfPath);
     output << ",\n  \"configuration\": {\n    \"clock_hz\": " << options.clockHz
            << ",\n    \"ram_bytes\": " << options.ramSize << ",\n    \"disk_image\": ";
@@ -588,6 +590,8 @@ bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machin
         << "\n  },\n  \"storage\": {\n    \"mounted_sectors\": " << machine.storageSectorCount()
         << ",\n    \"sector_size\": " << riscv32::STORAGE_SECTOR_SIZE
         << ",\n    \"read_commands\": " << stats.storageReadCommands
+        << ",\n    \"dma_read_commands\": " << stats.storageDmaReadCommands
+        << ",\n    \"pio_read_commands\": " << stats.storagePioReadCommands
         << ",\n    \"completed_commands\": " << stats.storageCompletedCommands
         << ",\n    \"sectors_read\": " << stats.storageSectorsRead
         << ",\n    \"bytes_read\": " << stats.storageBytesRead << ",\n    \"busy_cycles\": " << stats.storageCyclesBusy

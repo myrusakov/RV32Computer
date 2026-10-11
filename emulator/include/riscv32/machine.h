@@ -98,12 +98,16 @@ constexpr uint32_t STORAGE_SECTOR_COUNT_HIGH = STORAGE_BASE + 32U;
 constexpr uint32_t STORAGE_ERROR = STORAGE_BASE + 36U;
 constexpr uint32_t STORAGE_INTERRUPT_ENABLE = STORAGE_BASE + 40U;
 constexpr uint32_t STORAGE_INTERRUPT_STATUS = STORAGE_BASE + 44U;
-constexpr uint32_t STORAGE_END = STORAGE_BASE + 48U;
+constexpr uint32_t STORAGE_PIO_DATA = STORAGE_BASE + 48U;
+constexpr uint32_t STORAGE_PIO_REMAINING = STORAGE_BASE + 52U;
+constexpr uint32_t STORAGE_END = STORAGE_BASE + 56U;
 constexpr uint32_t STORAGE_SECTOR_SIZE = 512U;
 constexpr uint32_t STORAGE_COMMAND_READ = 1U;
+constexpr uint32_t STORAGE_COMMAND_READ_PIO = 2U;
 constexpr uint32_t STORAGE_STATUS_PRESENT = 1U;
 constexpr uint32_t STORAGE_STATUS_BUSY = 1U << 1U;
 constexpr uint32_t STORAGE_STATUS_ERROR = 1U << 2U;
+constexpr uint32_t STORAGE_STATUS_DATA_READY = 1U << 3U;
 constexpr uint32_t STORAGE_INTERRUPT_COMPLETION = 1U;
 constexpr uint32_t STORAGE_ERROR_NONE = 0U;
 constexpr uint32_t STORAGE_ERROR_NO_MEDIA = 1U;
@@ -111,6 +115,7 @@ constexpr uint32_t STORAGE_ERROR_BUSY = 2U;
 constexpr uint32_t STORAGE_ERROR_INVALID_COMMAND = 3U;
 constexpr uint32_t STORAGE_ERROR_INVALID_BUFFER = 4U;
 constexpr uint32_t STORAGE_ERROR_OUT_OF_RANGE = 5U;
+constexpr uint32_t STORAGE_ERROR_DATA_UNAVAILABLE = 6U;
 constexpr uint32_t RAM_BASE = 0x80000000U;
 constexpr std::size_t DEFAULT_RAM_SIZE = 128U * 1024U * 1024U;
 
@@ -215,6 +220,8 @@ struct Statistics
     uint64_t blitterBytesWritten = 0;
     uint64_t blitterCyclesBusy = 0;
     uint64_t storageReadCommands = 0;
+    uint64_t storageDmaReadCommands = 0;
+    uint64_t storagePioReadCommands = 0;
     uint64_t storageCompletedCommands = 0;
     uint64_t storageSectorsRead = 0;
     uint64_t storageBytesRead = 0;
@@ -286,6 +293,7 @@ class Machine
     bool startStorage(uint32_t command);
     void setStorageError(uint32_t error);
     void tickStorage();
+    void completeStorage();
     uint64_t virtualMicroseconds() const;
 
     std::array<uint32_t, 32> _registers{};
@@ -344,5 +352,7 @@ class Machine
     bool _storageBusy = false;
     bool _storageInterruptEnabled = false;
     bool _storageInterruptPending = false;
+    uint8_t _storagePioData = 0;
+    bool _storagePioDataReady = false;
 };
 } // namespace riscv32
