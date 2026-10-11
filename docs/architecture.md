@@ -15,6 +15,11 @@ current emulator contract.
   is deferred until more external interrupt sources exist.
 - Bare-metal guest runtime implements compiler arithmetic helpers in RV32I
   software; optimized guest builds therefore remain valid for the base ISA.
+- Bare-metal C++ startup invokes global constructors. A first-fit coalescing
+  heap supplies C allocation functions and scalar/array `new` and `delete`,
+  with the upper 64 KiB of RAM reserved for the stack. A target C++ standard
+  library is intentionally not reimplemented and remains a toolchain
+  dependency for fheroes2.
 - Bare-metal guest software has a read-only FAT32 layer over the block-storage
   MMIO contract. It currently supports a volume without an MBR, root-directory
   8.3 lookup and multi-cluster file reads.

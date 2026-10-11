@@ -49,6 +49,7 @@ directories. Select the profile in the first toolbar menu, then select one of
 the shared run configurations in the next menu:
 
 - `Hello RV32I`;
+- `C++ runtime`;
 - `Framebuffer RV32I`;
 - `Blitter CPU baseline`;
 - `Blitter accelerated`;
@@ -75,6 +76,30 @@ use the title-cased shared configurations above to run a guest.
 The bug button debugs the host-side emulator. Guest RISC-V instructions are
 currently interpreted, so ordinary Rider breakpoints cannot yet stop inside
 the guest C or assembly sources.
+
+## Bare-metal C++ runtime
+
+The `riscv32-cpp-runtime-test` target is the first C++17 guest. Startup code
+clears BSS and invokes functions from `.init_array`, so global constructors run
+before `main`. The linker reserves the top 64 KiB of RAM for the stack and
+exports the remaining area after static data as the heap. The small single-core
+runtime provides a coalescing first-fit allocator, `malloc`, `calloc`, `realloc`,
+`free`, and scalar/array `new` and `delete`.
+
+The test exercises a global constructor, dynamic arrays, repeated allocation
+and reuse, destructors, inheritance and virtual dispatch. It deliberately uses
+no hosted operating-system service and is built for baseline RV32I:
+
+```powershell
+cmake --build build --target riscv32-cpp-runtime-test
+build/riscv32-emulator.exe build/guest/cpp-runtime-test.elf --mhz 10 --turbo --stats
+```
+
+The currently detected Windows LLVM installation can compile freestanding
+RISC-V C++, but does not contain RISC-V libc++ headers or libraries. Therefore
+containers such as `std::vector` and `std::string` are not faked by this project.
+A real RV32 bare-metal C++ standard library/toolchain is still required before
+fheroes2 sources that depend on the STL can be linked.
 
 ## Guest example
 

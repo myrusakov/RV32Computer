@@ -42,22 +42,35 @@ endif()
 riscv32_enable_warnings(riscv32-emulator)
 
 find_program(RISCV_GCC NAMES riscv64-unknown-elf-gcc riscv32-unknown-elf-gcc)
+find_program(RISCV_GXX NAMES riscv64-unknown-elf-g++ riscv32-unknown-elf-g++)
 find_program(RISCV_CLANG NAMES clang)
+find_program(RISCV_CLANGXX NAMES clang++)
 find_program(RISCV_LLD NAMES ld.lld)
 
 if(RISCV_GCC)
     set(RISCV_GUEST_COMPILER ${RISCV_GCC})
     set(RISCV_GUEST_TARGET_OPTIONS)
+    if(RISCV_GXX)
+        set(RISCV_GUEST_CXX_COMPILER ${RISCV_GXX})
+    endif()
 elseif(RISCV_CLANG AND RISCV_LLD)
     set(RISCV_GUEST_COMPILER ${RISCV_CLANG})
     set(RISCV_GUEST_TARGET_OPTIONS --target=riscv32-unknown-elf -fuse-ld=lld)
+    if(RISCV_CLANGXX)
+        set(RISCV_GUEST_CXX_COMPILER ${RISCV_CLANGXX})
+    endif()
 endif()
 
 if(RISCV_GUEST_COMPILER)
     function(riscv32_add_guest target_name output_name guest_isa)
-        cmake_parse_arguments(GUEST "" "" "SOURCES;OPTIONS" ${ARGN})
+        cmake_parse_arguments(GUEST "" "COMPILER" "SOURCES;OPTIONS" ${ARGN})
         if(NOT GUEST_SOURCES)
             message(FATAL_ERROR "riscv32_add_guest(${target_name}) requires SOURCES")
+        endif()
+        if(GUEST_COMPILER)
+            set(guest_compiler ${GUEST_COMPILER})
+        else()
+            set(guest_compiler ${RISCV_GUEST_COMPILER})
         endif()
         set(guest_source_paths)
         foreach(source_file IN LISTS GUEST_SOURCES)
@@ -77,7 +90,7 @@ if(RISCV_GUEST_COMPILER)
             COMMAND ${CMAKE_COMMAND} -E env
                 TMP=${temp_path}
                 TEMP=${temp_path}
-                ${RISCV_GUEST_COMPILER}
+                ${guest_compiler}
                 ${RISCV_GUEST_TARGET_OPTIONS}
                 -march=${guest_isa} -mabi=ilp32 -mcmodel=medany -msmall-data-limit=0
                 ${RISCV32_GUEST_OPTIMIZATION}
@@ -102,6 +115,14 @@ if(RISCV_GUEST_COMPILER)
     riscv32_add_guest(riscv32-blitter-demo blitter-demo rv32i SOURCES guest/blitter_demo.c OPTIONS -DUSE_BLITTER=1)
     riscv32_add_guest(riscv32-input-demo input-demo rv32i SOURCES guest/input_demo.c)
     riscv32_add_guest(riscv32-runtime-test runtime-test rv32i SOURCES guest/runtime_test.c)
+    if(RISCV_GUEST_CXX_COMPILER)
+        riscv32_add_guest(riscv32-cpp-runtime-test cpp-runtime-test rv32i
+            COMPILER ${RISCV_GUEST_CXX_COMPILER}
+            SOURCES guest/cpp_runtime_test.cpp guest/cpp_runtime.cpp guest/heap.cpp
+            OPTIONS -std=c++17 -fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-use-cxa-atexit)
+    else()
+        message(STATUS "RISC-V C++ compiler not found; the riscv32-cpp-runtime-test target is unavailable")
+    endif()
     riscv32_add_guest(riscv32-timer-interrupt-demo timer-interrupt-demo rv32i_zicsr
         SOURCES guest/timer_interrupt_demo.c)
     riscv32_add_guest(riscv32-block-storage-demo block-storage-demo rv32i
@@ -246,6 +267,22 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
             TIMEOUT 5
         )
     endif()
+
+    if(TARGET riscv32-cpp-runtime-test)
+        add_dependencies(riscv32-tests riscv32-cpp-runtime-test)
+        add_test(
+            NAME riscv32-cpp-runtime-test
+            COMMAND riscv32-emulator
+                ${CMAKE_CURRENT_BINARY_DIR}/guest/cpp-runtime-test.elf
+                --mhz unlimited
+                --max-instructions 1000000
+                --stats
+        )
+        set_tests_properties(riscv32-cpp-runtime-test PROPERTIES
+            PASS_REGULAR_EXPRESSION "RV32I C\\+\\+ runtime OK"
+            TIMEOUT 5
+        )
+    endif()
 endif()
 
 find_program(CLANG_FORMAT_EXECUTABLE NAMES clang-format)
@@ -264,6 +301,9 @@ if(CLANG_FORMAT_EXECUTABLE)
         guest/blitter_demo.c
         guest/input_demo.c
         guest/runtime_test.c
+        guest/cpp_runtime_test.cpp
+        guest/cpp_runtime.cpp
+        guest/heap.cpp
         guest/timer_interrupt_demo.c
         guest/block_storage_demo.c
         guest/block_storage_interrupt_demo.c
