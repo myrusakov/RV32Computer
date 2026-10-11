@@ -9,9 +9,11 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -75,13 +77,15 @@ struct Options
     bool showWindow = false;
     std::string statsJsonPath;
     std::string framebufferDumpPath;
+    std::string diskImagePath;
 };
 
 void printUsage(const char* executable)
 {
     std::cerr << "Usage: " << executable
               << " <program.elf> [--mhz N|unlimited] [--ram-mib N] [--max-instructions N] [--enable-m] [--stats]"
-                 " [--max-frames N] [--stats-json FILE] [--framebuffer-dump FILE] [--window] [--turbo]\n";
+                 " [--max-frames N] [--stats-json FILE] [--framebuffer-dump FILE] [--disk FILE] [--window]"
+                 " [--turbo]\n";
 }
 
 bool parseUnsigned(const std::string& text, uint64_t& value)
@@ -140,6 +144,14 @@ bool parseOptions(const int argc, char** argv, Options& options)
                 return false;
             }
         }
+        else if (argument == "--disk" && i + 1 < argc)
+        {
+            options.diskImagePath = argv[++i];
+            if (options.diskImagePath.empty())
+            {
+                return false;
+            }
+        }
         else if (argument == "--mhz" && i + 1 < argc)
         {
             const std::string speed = argv[++i];
@@ -185,6 +197,29 @@ bool parseOptions(const int argc, char** argv, Options& options)
         {
             return false;
         }
+    }
+    return true;
+}
+
+bool readDiskImage(const std::string& path, std::vector<uint8_t>& image, std::string& error)
+{
+    std::ifstream input(path, std::ios::in | std::ios::binary);
+    if (!input)
+    {
+        error = "Cannot open disk image: " + path;
+        return false;
+    }
+
+    image.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    if (!input.eof() && input.fail())
+    {
+        error = "Cannot read disk image: " + path;
+        return false;
+    }
+    if (image.empty())
+    {
+        error = "Disk image is empty: " + path;
+        return false;
     }
     return true;
 }
@@ -387,6 +422,22 @@ void printStatistics(const riscv32::Machine& machine, const Options& options, co
         output << std::defaultfloat;
     }
 
+    if (machine.storageSectorCount() != 0U || stats.storageReadCommands != 0U || stats.storageErrors != 0U)
+    {
+        printSection(output, "Block storage");
+        printMetric(output, "Mounted sectors", machine.storageSectorCount());
+        printMetric(output, "Sector size", riscv32::STORAGE_SECTOR_SIZE);
+        printMetric(output, "Read commands", stats.storageReadCommands);
+        printMetric(output, "Completed commands", stats.storageCompletedCommands);
+        printMetric(output, "Sectors read", stats.storageSectorsRead);
+        printMetric(output, "Bytes read", stats.storageBytesRead);
+        printMetric(output, "Busy cycles", stats.storageCyclesBusy);
+        printMetric(output, "Errors", stats.storageErrors);
+        output << std::fixed << std::setprecision(2);
+        printMetric(output, "Busy percent", 100.0 * ratio(stats.storageCyclesBusy, stats.cycles));
+        output << std::defaultfloat;
+    }
+
     if (stats.framesPresented != 0U)
     {
         constexpr int labelWidth = 18;
@@ -456,11 +507,20 @@ bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machin
     const riscv32::Statistics& stats = machine.statistics();
     const SampleSummary frameInstructions = summarizeSamples(stats.frameInstructions);
     const SampleSummary frameCycles = summarizeSamples(stats.frameCycles);
-    output << std::setprecision(17) << "{\n  \"schema_version\": 4,\n  \"program\": ";
+    output << std::setprecision(17) << "{\n  \"schema_version\": 5,\n  \"program\": ";
     writeJsonString(output, options.elfPath);
     output << ",\n  \"configuration\": {\n    \"clock_hz\": " << options.clockHz
-           << ",\n    \"ram_bytes\": " << options.ramSize << ",\n    \"max_instructions\": " << options.maxInstructions
-           << ",\n    \"max_frames\": ";
+           << ",\n    \"ram_bytes\": " << options.ramSize << ",\n    \"disk_image\": ";
+    if (options.diskImagePath.empty())
+    {
+        output << "null";
+    }
+    else
+    {
+        writeJsonString(output, options.diskImagePath);
+    }
+    output << ",\n    \"disk_sectors\": " << machine.storageSectorCount()
+           << ",\n    \"max_instructions\": " << options.maxInstructions << ",\n    \"max_frames\": ";
     if (options.maxFrames == std::numeric_limits<uint64_t>::max())
     {
         output << "null";
@@ -524,6 +584,14 @@ bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machin
         << ",\n    \"bytes_written\": " << stats.blitterBytesWritten
         << ",\n    \"busy_cycles\": " << stats.blitterCyclesBusy
         << ",\n    \"busy_ratio\": " << ratio(stats.blitterCyclesBusy, stats.cycles)
+        << "\n  },\n  \"storage\": {\n    \"mounted_sectors\": " << machine.storageSectorCount()
+        << ",\n    \"sector_size\": " << riscv32::STORAGE_SECTOR_SIZE
+        << ",\n    \"read_commands\": " << stats.storageReadCommands
+        << ",\n    \"completed_commands\": " << stats.storageCompletedCommands
+        << ",\n    \"sectors_read\": " << stats.storageSectorsRead
+        << ",\n    \"bytes_read\": " << stats.storageBytesRead << ",\n    \"busy_cycles\": " << stats.storageCyclesBusy
+        << ",\n    \"errors\": " << stats.storageErrors
+        << ",\n    \"busy_ratio\": " << ratio(stats.storageCyclesBusy, stats.cycles)
         << "\n  },\n  \"interrupts\": {\n    \"machine_timer\": " << stats.machineTimerInterrupts
         << ",\n    \"wfi_idle_cycles\": " << stats.idleCycles
         << ",\n    \"idle_ratio\": " << ratio(stats.idleCycles, stats.cycles)
@@ -639,6 +707,18 @@ int main(const int argc, char** argv)
             std::cout.put(static_cast<char>(byte));
             std::cout.flush();
         });
+
+    if (!options.diskImagePath.empty())
+    {
+        std::vector<uint8_t> diskImage;
+        std::string error;
+        if (!readDiskImage(options.diskImagePath, diskImage, error))
+        {
+            std::cerr << error << '\n';
+            return 2;
+        }
+        machine.mountStorageImage(std::move(diskImage));
+    }
 
     const riscv32::ElfLoadResult loadResult = riscv32::loadElfFile(options.elfPath, machine);
     if (!loadResult.success)

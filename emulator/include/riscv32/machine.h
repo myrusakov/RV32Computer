@@ -85,6 +85,29 @@ constexpr uint32_t BLITTER_COMMAND_FILL = 1U;
 constexpr uint32_t BLITTER_COMMAND_COPY = 2U;
 constexpr uint32_t BLITTER_COMMAND_COPY_TRANSPARENT = 3U;
 constexpr uint32_t BLITTER_STATUS_BUSY = 1U;
+constexpr uint32_t STORAGE_BASE = 0x10006000U;
+constexpr uint32_t STORAGE_SECTOR_LOW = STORAGE_BASE;
+constexpr uint32_t STORAGE_SECTOR_HIGH = STORAGE_BASE + 4U;
+constexpr uint32_t STORAGE_DESTINATION = STORAGE_BASE + 8U;
+constexpr uint32_t STORAGE_COUNT = STORAGE_BASE + 12U;
+constexpr uint32_t STORAGE_COMMAND = STORAGE_BASE + 16U;
+constexpr uint32_t STORAGE_STATUS = STORAGE_BASE + 20U;
+constexpr uint32_t STORAGE_SECTOR_SIZE_REGISTER = STORAGE_BASE + 24U;
+constexpr uint32_t STORAGE_SECTOR_COUNT_LOW = STORAGE_BASE + 28U;
+constexpr uint32_t STORAGE_SECTOR_COUNT_HIGH = STORAGE_BASE + 32U;
+constexpr uint32_t STORAGE_ERROR = STORAGE_BASE + 36U;
+constexpr uint32_t STORAGE_END = STORAGE_BASE + 40U;
+constexpr uint32_t STORAGE_SECTOR_SIZE = 512U;
+constexpr uint32_t STORAGE_COMMAND_READ = 1U;
+constexpr uint32_t STORAGE_STATUS_PRESENT = 1U;
+constexpr uint32_t STORAGE_STATUS_BUSY = 1U << 1U;
+constexpr uint32_t STORAGE_STATUS_ERROR = 1U << 2U;
+constexpr uint32_t STORAGE_ERROR_NONE = 0U;
+constexpr uint32_t STORAGE_ERROR_NO_MEDIA = 1U;
+constexpr uint32_t STORAGE_ERROR_BUSY = 2U;
+constexpr uint32_t STORAGE_ERROR_INVALID_COMMAND = 3U;
+constexpr uint32_t STORAGE_ERROR_INVALID_BUFFER = 4U;
+constexpr uint32_t STORAGE_ERROR_OUT_OF_RANGE = 5U;
 constexpr uint32_t RAM_BASE = 0x80000000U;
 constexpr std::size_t DEFAULT_RAM_SIZE = 128U * 1024U * 1024U;
 
@@ -188,6 +211,12 @@ struct Statistics
     uint64_t blitterBytesRead = 0;
     uint64_t blitterBytesWritten = 0;
     uint64_t blitterCyclesBusy = 0;
+    uint64_t storageReadCommands = 0;
+    uint64_t storageCompletedCommands = 0;
+    uint64_t storageSectorsRead = 0;
+    uint64_t storageBytesRead = 0;
+    uint64_t storageCyclesBusy = 0;
+    uint64_t storageErrors = 0;
     uint64_t machineTimerInterrupts = 0;
     uint64_t idleCycles = 0;
     uint64_t keyboardEvents = 0;
@@ -209,6 +238,7 @@ class Machine
     bool loadImage(uint32_t address, const uint8_t* data, std::size_t size);
     bool loadImage(uint32_t address, const std::vector<uint8_t>& data);
     bool zeroImage(uint32_t address, std::size_t size);
+    void mountStorageImage(std::vector<uint8_t> image);
 
     void setUartOutput(std::function<void(uint8_t)> output);
     void pushKeyEvent(uint16_t code, bool pressed, bool repeated = false);
@@ -224,6 +254,7 @@ class Machine
     const Statistics& statistics() const;
     const std::vector<uint8_t>& framebuffer() const;
     uint32_t paletteColor(std::size_t index) const;
+    uint64_t storageSectorCount() const;
     StopReason stopReason() const;
     const std::string& error() const;
     bool mExtensionEnabled() const;
@@ -240,12 +271,16 @@ class Machine
     bool timerInterruptPending() const;
     void enterTimerInterrupt();
     void advanceIdleCycles(uint64_t cycles);
+    void tickDevices();
     bool startBlitter(uint32_t command);
     bool validBlitterRectangle(uint32_t address, uint32_t stride, uint32_t width, uint32_t height, bool writable) const;
     uint8_t readBlitterByte(uint32_t address);
     void writeBlitterByte(uint32_t address, uint8_t value);
     void tickBlitter();
     void advanceBlitterPixel();
+    bool startStorage(uint32_t command);
+    void setStorageError(uint32_t error);
+    void tickStorage();
     uint64_t virtualMicroseconds() const;
 
     std::array<uint32_t, 32> _registers{};
@@ -294,5 +329,13 @@ class Machine
     uint8_t _blitterSourceLatch = 0;
     bool _blitterCopyWritePhase = false;
     bool _blitterBusy = false;
+    std::vector<uint8_t> _storageImage;
+    uint64_t _storageSector = 0;
+    uint32_t _storageDestination = 0;
+    uint32_t _storageCount = 0;
+    uint32_t _storageActiveCommand = 0;
+    uint32_t _storageError = STORAGE_ERROR_NONE;
+    uint64_t _storageTransferOffset = 0;
+    bool _storageBusy = false;
 };
 } // namespace riscv32

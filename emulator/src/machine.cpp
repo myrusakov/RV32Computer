@@ -97,6 +97,13 @@ void Machine::reset(const uint32_t entryPoint)
     _blitterSourceLatch = 0;
     _blitterCopyWritePhase = false;
     _blitterBusy = false;
+    _storageSector = 0;
+    _storageDestination = 0;
+    _storageCount = 0;
+    _storageActiveCommand = 0;
+    _storageError = STORAGE_ERROR_NONE;
+    _storageTransferOffset = 0;
+    _storageBusy = false;
     _stopReason = StopReason::none;
     _error.clear();
 }
@@ -152,6 +159,23 @@ bool Machine::zeroImage(const uint32_t address, const std::size_t size)
     }
 
     return fail("Zero-fill range is outside ROM and RAM at " + hexValue(address));
+}
+
+void Machine::mountStorageImage(std::vector<uint8_t> image)
+{
+    const std::size_t remainder = image.size() % STORAGE_SECTOR_SIZE;
+    if (remainder != 0U)
+    {
+        image.resize(image.size() + STORAGE_SECTOR_SIZE - remainder, 0U);
+    }
+    _storageImage = std::move(image);
+    _storageSector = 0U;
+    _storageDestination = 0U;
+    _storageCount = 0U;
+    _storageActiveCommand = 0U;
+    _storageError = STORAGE_ERROR_NONE;
+    _storageTransferOffset = 0U;
+    _storageBusy = false;
 }
 
 void Machine::setUartOutput(std::function<void(uint8_t)> output)
@@ -264,6 +288,11 @@ uint32_t Machine::paletteColor(const std::size_t index) const
     return color;
 }
 
+uint64_t Machine::storageSectorCount() const
+{
+    return _storageImage.size() / STORAGE_SECTOR_SIZE;
+}
+
 StopReason Machine::stopReason() const
 {
     return _stopReason;
@@ -373,15 +402,21 @@ void Machine::enterTimerInterrupt()
 
 void Machine::advanceIdleCycles(uint64_t cycles)
 {
-    while (cycles != 0U && _blitterBusy)
+    while (cycles != 0U && (_blitterBusy || _storageBusy))
     {
         ++_statistics.cycles;
         ++_statistics.idleCycles;
-        tickBlitter();
+        tickDevices();
         --cycles;
     }
     _statistics.cycles += cycles;
     _statistics.idleCycles += cycles;
+}
+
+void Machine::tickDevices()
+{
+    tickBlitter();
+    tickStorage();
 }
 
 bool Machine::validBlitterRectangle(const uint32_t address, const uint32_t stride, const uint32_t width,
@@ -547,6 +582,80 @@ void Machine::tickBlitter()
     }
     _blitterCopyWritePhase = false;
     advanceBlitterPixel();
+}
+
+void Machine::setStorageError(const uint32_t error)
+{
+    _storageError = error;
+    ++_statistics.storageErrors;
+}
+
+bool Machine::startStorage(const uint32_t command)
+{
+    if (_storageBusy)
+    {
+        setStorageError(STORAGE_ERROR_BUSY);
+        return true;
+    }
+
+    _storageError = STORAGE_ERROR_NONE;
+    if (command != STORAGE_COMMAND_READ)
+    {
+        setStorageError(STORAGE_ERROR_INVALID_COMMAND);
+        return true;
+    }
+    if (_storageImage.empty())
+    {
+        setStorageError(STORAGE_ERROR_NO_MEDIA);
+        return true;
+    }
+    if (_storageCount == 0U || _storageSector >= storageSectorCount() ||
+        _storageCount > storageSectorCount() - _storageSector)
+    {
+        setStorageError(STORAGE_ERROR_OUT_OF_RANGE);
+        return true;
+    }
+
+    const uint64_t byteCount = static_cast<uint64_t>(_storageCount) * STORAGE_SECTOR_SIZE;
+    const uint64_t destinationEnd = static_cast<uint64_t>(_storageDestination) + byteCount;
+    if (_storageDestination < RAM_BASE || destinationEnd > static_cast<uint64_t>(RAM_BASE) + _ram.size())
+    {
+        setStorageError(STORAGE_ERROR_INVALID_BUFFER);
+        return true;
+    }
+
+    _storageActiveCommand = command;
+    _storageTransferOffset = 0U;
+    _storageBusy = true;
+    ++_statistics.storageReadCommands;
+    return true;
+}
+
+void Machine::tickStorage()
+{
+    if (!_storageBusy)
+    {
+        return;
+    }
+
+    ++_statistics.storageCyclesBusy;
+    const uint64_t sourceOffset = _storageSector * STORAGE_SECTOR_SIZE + _storageTransferOffset;
+    const uint64_t destinationOffset = static_cast<uint64_t>(_storageDestination - RAM_BASE) + _storageTransferOffset;
+    _ram[static_cast<std::size_t>(destinationOffset)] = _storageImage[static_cast<std::size_t>(sourceOffset)];
+    ++_storageTransferOffset;
+    ++_statistics.storageBytesRead;
+    if (_storageTransferOffset % STORAGE_SECTOR_SIZE == 0U)
+    {
+        ++_statistics.storageSectorsRead;
+    }
+
+    const uint64_t byteCount = static_cast<uint64_t>(_storageCount) * STORAGE_SECTOR_SIZE;
+    if (_storageTransferOffset == byteCount)
+    {
+        _storageBusy = false;
+        _storageActiveCommand = 0U;
+        ++_statistics.storageCompletedCommands;
+    }
 }
 
 uint64_t Machine::virtualMicroseconds() const
@@ -811,6 +920,59 @@ bool Machine::readMemory(const uint32_t address, const unsigned width, uint32_t&
         return true;
     }
 
+    if (!instructionFetch && address >= STORAGE_BASE && address < STORAGE_END)
+    {
+        if (width != 4U)
+        {
+            return fail("Storage registers require 32-bit reads");
+        }
+        ++_statistics.mmioReads;
+        switch (address)
+        {
+        case STORAGE_SECTOR_LOW:
+            value = static_cast<uint32_t>(_storageSector);
+            break;
+        case STORAGE_SECTOR_HIGH:
+            value = static_cast<uint32_t>(_storageSector >> 32U);
+            break;
+        case STORAGE_DESTINATION:
+            value = _storageDestination;
+            break;
+        case STORAGE_COUNT:
+            value = _storageCount;
+            break;
+        case STORAGE_COMMAND:
+            value = _storageActiveCommand;
+            break;
+        case STORAGE_STATUS:
+            value = _storageImage.empty() ? 0U : STORAGE_STATUS_PRESENT;
+            if (_storageBusy)
+            {
+                value |= STORAGE_STATUS_BUSY;
+            }
+            if (_storageError != STORAGE_ERROR_NONE)
+            {
+                value |= STORAGE_STATUS_ERROR;
+            }
+            break;
+        case STORAGE_SECTOR_SIZE_REGISTER:
+            value = STORAGE_SECTOR_SIZE;
+            break;
+        case STORAGE_SECTOR_COUNT_LOW:
+            value = static_cast<uint32_t>(storageSectorCount());
+            break;
+        case STORAGE_SECTOR_COUNT_HIGH:
+            value = static_cast<uint32_t>(storageSectorCount() >> 32U);
+            break;
+        case STORAGE_ERROR:
+            value = _storageError;
+            break;
+        default:
+            return fail("Read from unknown storage register " + hexValue(address));
+        }
+        return true;
+    }
+
     return fail("Read from unmapped address " + hexValue(address));
 }
 
@@ -968,6 +1130,45 @@ bool Machine::writeMemory(const uint32_t address, const unsigned width, const ui
             return startBlitter(value);
         default:
             return fail("Write to unknown blitter register " + hexValue(address));
+        }
+    }
+
+    if (address >= STORAGE_BASE && address < STORAGE_END)
+    {
+        if (width != 4U)
+        {
+            return fail("Storage registers require 32-bit writes");
+        }
+        if (address == STORAGE_STATUS || address == STORAGE_SECTOR_SIZE_REGISTER ||
+            address == STORAGE_SECTOR_COUNT_LOW || address == STORAGE_SECTOR_COUNT_HIGH || address == STORAGE_ERROR)
+        {
+            return fail("Write to read-only storage register at " + hexValue(address));
+        }
+
+        ++_statistics.mmioWrites;
+        if (_storageBusy && address != STORAGE_COMMAND)
+        {
+            setStorageError(STORAGE_ERROR_BUSY);
+            return true;
+        }
+        switch (address)
+        {
+        case STORAGE_SECTOR_LOW:
+            _storageSector = (_storageSector & 0xffffffff00000000ULL) | value;
+            return true;
+        case STORAGE_SECTOR_HIGH:
+            _storageSector = (_storageSector & 0xffffffffULL) | (static_cast<uint64_t>(value) << 32U);
+            return true;
+        case STORAGE_DESTINATION:
+            _storageDestination = value;
+            return true;
+        case STORAGE_COUNT:
+            _storageCount = value;
+            return true;
+        case STORAGE_COMMAND:
+            return startStorage(value);
+        default:
+            return fail("Write to unknown storage register " + hexValue(address));
         }
     }
 
@@ -1593,7 +1794,7 @@ bool Machine::step()
     ++_statistics.instructionCounts[static_cast<std::size_t>(instructionKind)];
     ++_statistics.instructions;
     ++_statistics.cycles;
-    tickBlitter();
+    tickDevices();
     advanceIdleCycles(idleCyclesAfterInstruction);
     if (succeeded && _framePresentationPending)
     {

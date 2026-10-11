@@ -562,6 +562,64 @@ void testBlitter()
     CHECK(copyStats.framebufferWrites == 2U);
 }
 
+void testBlockStorage()
+{
+    std::vector<uint8_t> image(2U * riscv32::STORAGE_SECTOR_SIZE);
+    for (std::size_t i = 0; i < image.size(); ++i)
+    {
+        image[i] = static_cast<uint8_t>((i * 37U + 11U) & 0xffU);
+    }
+
+    riscv32::Machine machine(4096);
+    machine.mountStorageImage(image);
+    loadAndReset(machine, words({encodeS(0, 2, 1, 2), encodeS(4, 3, 1, 2), encodeS(8, 4, 1, 2), encodeS(12, 5, 1, 2),
+                                 encodeS(16, 6, 1, 2), encodeI(20, 1, 2, 7, 0x03), encodeI(2, 7, 7, 8),
+                                 encodeB(-8, 0, 8, 1), encodeI(36, 1, 2, 9, 0x03), encodeI(24, 1, 2, 10, 0x03),
+                                 encodeI(28, 1, 2, 11, 0x03), 0x00100073U}));
+    constexpr uint32_t destination = riscv32::RAM_BASE + 512U;
+    machine.setRegister(1, riscv32::STORAGE_BASE);
+    machine.setRegister(2, 1U);
+    machine.setRegister(3, 0U);
+    machine.setRegister(4, destination);
+    machine.setRegister(5, 1U);
+    machine.setRegister(6, riscv32::STORAGE_COMMAND_READ);
+
+    for (int i = 0; i < 1000 && machine.step(); ++i)
+    {
+    }
+
+    CHECK(machine.stopReason() == riscv32::StopReason::ebreak);
+    CHECK(machine.storageSectorCount() == 2U);
+    CHECK(machine.registerValue(7) == riscv32::STORAGE_STATUS_PRESENT);
+    CHECK(machine.registerValue(8) == 0U);
+    CHECK(machine.registerValue(9) == riscv32::STORAGE_ERROR_NONE);
+    CHECK(machine.registerValue(10) == riscv32::STORAGE_SECTOR_SIZE);
+    CHECK(machine.registerValue(11) == 2U);
+    const std::size_t sourceOffset = riscv32::STORAGE_SECTOR_SIZE;
+    const uint32_t expected = static_cast<uint32_t>(image[sourceOffset]) |
+                              (static_cast<uint32_t>(image[sourceOffset + 1U]) << 8U) |
+                              (static_cast<uint32_t>(image[sourceOffset + 2U]) << 16U) |
+                              (static_cast<uint32_t>(image[sourceOffset + 3U]) << 24U);
+    CHECK(machine.debugRead32(destination) == expected);
+    CHECK(machine.statistics().storageReadCommands == 1U);
+    CHECK(machine.statistics().storageCompletedCommands == 1U);
+    CHECK(machine.statistics().storageSectorsRead == 1U);
+    CHECK(machine.statistics().storageBytesRead == riscv32::STORAGE_SECTOR_SIZE);
+    CHECK(machine.statistics().storageCyclesBusy == riscv32::STORAGE_SECTOR_SIZE);
+    CHECK(machine.statistics().storageErrors == 0U);
+
+    riscv32::Machine noMedia(4096);
+    loadAndReset(noMedia, words({encodeS(16, 2, 1, 2), encodeI(20, 1, 2, 3, 0x03), encodeI(36, 1, 2, 4, 0x03)}));
+    noMedia.setRegister(1, riscv32::STORAGE_BASE);
+    noMedia.setRegister(2, riscv32::STORAGE_COMMAND_READ);
+    CHECK(noMedia.step());
+    CHECK(noMedia.step());
+    CHECK(noMedia.step());
+    CHECK(noMedia.registerValue(3) == riscv32::STORAGE_STATUS_ERROR);
+    CHECK(noMedia.registerValue(4) == riscv32::STORAGE_ERROR_NO_MEDIA);
+    CHECK(noMedia.statistics().storageErrors == 1U);
+}
+
 void testInputController()
 {
     riscv32::Machine machine(4096);
@@ -705,6 +763,7 @@ int main()
     testTimerInterrupt();
     testDisplay();
     testBlitter();
+    testBlockStorage();
     testInputController();
     testElfAndUartIntegration();
     testFaults();

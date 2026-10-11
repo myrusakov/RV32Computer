@@ -42,10 +42,10 @@ current emulator contract.
   destinations may reside in RAM or the framebuffer. The initial timing model
   transfers one fill byte per cycle and uses separate read/write cycles for
   copies while the CPU continues to run.
-
-## Planned devices
-
-- Block storage backed by an SD card on hardware.
+- Read-only asynchronous block storage controller at `0x10006000`. A host raw
+  image models the future SD card. The guest selects 512-byte sectors and a RAM
+  destination, starts a read, and polls status while the controller transfers
+  one byte per virtual cycle.
 
 The emulator exposes instruction, cycle and memory-access counters and can model
 unlimited or any positive integer MHz frequency. Real-time pacing is optional:

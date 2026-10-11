@@ -19,6 +19,7 @@ Implemented in v0.1:
 - 640 x 480, 8-bit indexed framebuffer with a 256-color palette;
 - keyboard event queue and polled mouse state;
 - asynchronous rectangle fill, copy and transparent-copy blitter;
+- read-only asynchronous block storage backed by a host disk image;
 - unlimited or any positive integer MHz pacing mode;
 - instruction, cycle, memory, branch and MMIO counters;
 - per-instruction RV32I/RV32M and per-frame profiling with console and JSON
@@ -48,6 +49,7 @@ the shared run configurations in the next menu:
 - `Blitter CPU baseline`;
 - `Blitter accelerated`;
 - `Timer interrupts`;
+- `Block storage`;
 - `Input RV32I`;
 - `Framebuffer RV32IM`.
 
@@ -129,6 +131,14 @@ cmake --build build --target riscv32-timer-interrupt-demo
 build/riscv32-emulator.exe build/guest/timer-interrupt-demo.elf --mhz 10 --turbo --stats
 ```
 
+The block-storage demo mounts a generated test image, asynchronously reads its
+first 512-byte sector into RAM and verifies its contents:
+
+```powershell
+cmake --build build --target riscv32-block-storage-demo
+build/riscv32-emulator.exe build/guest/block-storage-demo.elf --disk build/guest/block-storage-test.img --mhz 10 --turbo --stats
+```
+
 The blitter benchmark has CPU-only and accelerated builds generated from the
 same source. They draw identical ten-frame scenes, so their guest instruction
 counts and estimated frame rates can be compared directly:
@@ -151,6 +161,7 @@ riscv32-emulator <program.elf>
   [--stats]
   [--stats-json FILE]
   [--framebuffer-dump FILE]
+  [--disk FILE]
   [--window]
   [--turbo]
 ```
@@ -163,7 +174,8 @@ run as fast as it can.
 
 `--stats` prints totals and the nonzero instruction mix. `--stats-json FILE`
 writes the complete profile, including zero-count instructions, configuration,
-virtual time, wall time, memory traffic, blitter activity and taken branches.
+virtual time, wall time, memory traffic, blitter and storage activity, and
+taken branches.
 The JSON option can be used with or without console statistics:
 
 ```powershell
@@ -286,6 +298,38 @@ Statistics report command counts, requested/written/skipped pixels, transferred
 bytes, busy cycles and the percentage of CPU cycles during which the blitter
 was active. Blitter framebuffer traffic is also included in the general
 framebuffer counters, but not in CPU load/store counts.
+
+## Block storage
+
+`--disk FILE` mounts a nonempty host file as a read-only raw disk image. A final
+partial sector is padded with zero bytes in memory, so the guest always sees an
+integer number of 512-byte sectors. The original host file is never modified.
+
+The asynchronous block controller uses 32-bit MMIO registers:
+
+| Address | Access | Value |
+| --- | --- | --- |
+| `0x10006000` | read/write | starting sector, low 32 bits |
+| `0x10006004` | read/write | starting sector, high 32 bits |
+| `0x10006008` | read/write | destination byte address in RAM |
+| `0x1000600c` | read/write | number of sectors to read |
+| `0x10006010` | read/write | command: 1 reads sectors |
+| `0x10006014` | read | status: bit 0 present, bit 1 busy, bit 2 error |
+| `0x10006018` | read | sector size: 512 bytes |
+| `0x1000601c` | read | mounted sector count, low 32 bits |
+| `0x10006020` | read | mounted sector count, high 32 bits |
+| `0x10006024` | read | last error code |
+
+The error codes are 0 for none, 1 for no media, 2 for a command or register
+write while busy, 3 for an unknown command, 4 for a destination outside RAM,
+and 5 for a zero-length or out-of-range request. Issuing the next command clears
+the previous error before validating the new request.
+
+A driver sets the starting sector, RAM destination and count, writes command 1,
+then polls the busy bit. The initial timing model transfers one byte per virtual
+CPU cycle, independently of instruction execution and the blitter. Statistics
+report started and completed reads, sectors, bytes, busy cycles and rejected
+requests. Storage completion does not raise an interrupt yet.
 
 ## Keyboard and mouse
 

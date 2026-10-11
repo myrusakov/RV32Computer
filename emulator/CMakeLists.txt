@@ -90,6 +90,11 @@ if(RISCV_GUEST_COMPILER)
     riscv32_add_guest(riscv32-input-demo input-demo guest/input_demo.c rv32i)
     riscv32_add_guest(riscv32-runtime-test runtime-test guest/runtime_test.c rv32i)
     riscv32_add_guest(riscv32-timer-interrupt-demo timer-interrupt-demo guest/timer_interrupt_demo.c rv32i_zicsr)
+    riscv32_add_guest(riscv32-block-storage-demo block-storage-demo guest/block_storage_demo.c rv32i)
+
+    set(RISCV32_BLOCK_STORAGE_TEST_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/guest/block-storage-test.img)
+    file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/guest)
+    file(WRITE ${RISCV32_BLOCK_STORAGE_TEST_IMAGE} "RV32 block storage test sector")
 
     # This target is deliberately separate from the RV32I baseline. Its ELF
     # requires the emulator's explicit --enable-m option.
@@ -108,7 +113,8 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
     add_test(NAME riscv32-tests COMMAND riscv32-tests)
 
     if(TARGET riscv32-runtime-test)
-        add_dependencies(riscv32-tests riscv32-runtime-test riscv32-blitter-demo riscv32-timer-interrupt-demo)
+        add_dependencies(riscv32-tests riscv32-runtime-test riscv32-blitter-demo riscv32-timer-interrupt-demo
+            riscv32-block-storage-demo)
         add_test(
             NAME riscv32-runtime-test
             COMMAND riscv32-emulator
@@ -145,6 +151,19 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
             PASS_REGULAR_EXPRESSION "Timer interrupts OK"
             TIMEOUT 5
         )
+        add_test(
+            NAME riscv32-block-storage-demo
+            COMMAND riscv32-emulator
+                ${CMAKE_CURRENT_BINARY_DIR}/guest/block-storage-demo.elf
+                --disk ${RISCV32_BLOCK_STORAGE_TEST_IMAGE}
+                --mhz unlimited
+                --max-instructions 1000000
+                --stats
+        )
+        set_tests_properties(riscv32-block-storage-demo PROPERTIES
+            PASS_REGULAR_EXPRESSION "Block storage read OK"
+            TIMEOUT 5
+        )
     endif()
 endif()
 
@@ -165,6 +184,7 @@ if(CLANG_FORMAT_EXECUTABLE)
         guest/input_demo.c
         guest/runtime_test.c
         guest/timer_interrupt_demo.c
+        guest/block_storage_demo.c
     )
 
     add_custom_target(riscv32-format
