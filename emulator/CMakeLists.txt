@@ -106,6 +106,8 @@ if(RISCV_GUEST_COMPILER)
         SOURCES guest/timer_interrupt_demo.c)
     riscv32_add_guest(riscv32-block-storage-demo block-storage-demo rv32i
         SOURCES guest/block_storage_demo.c guest/block_storage.c)
+    riscv32_add_guest(riscv32-block-storage-interrupt-demo block-storage-interrupt-demo rv32i_zicsr
+        SOURCES guest/block_storage_interrupt_demo.c guest/block_storage.c)
 
     set(RISCV32_BLOCK_STORAGE_TEST_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/guest/block-storage-test.img)
     file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/guest)
@@ -149,7 +151,7 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
 
     if(TARGET riscv32-runtime-test)
         add_dependencies(riscv32-tests riscv32-runtime-test riscv32-blitter-demo riscv32-timer-interrupt-demo
-            riscv32-block-storage-demo riscv32-fat32-demo)
+            riscv32-block-storage-demo riscv32-block-storage-interrupt-demo riscv32-fat32-demo)
         add_test(
             NAME riscv32-runtime-test
             COMMAND riscv32-emulator
@@ -200,6 +202,19 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
             TIMEOUT 5
         )
         add_test(
+            NAME riscv32-block-storage-interrupt-demo
+            COMMAND riscv32-emulator
+                ${CMAKE_CURRENT_BINARY_DIR}/guest/block-storage-interrupt-demo.elf
+                --disk ${RISCV32_BLOCK_STORAGE_TEST_IMAGE}
+                --mhz unlimited
+                --max-instructions 1000000
+                --stats
+        )
+        set_tests_properties(riscv32-block-storage-interrupt-demo PROPERTIES
+            PASS_REGULAR_EXPRESSION "Block storage interrupt OK"
+            TIMEOUT 5
+        )
+        add_test(
             NAME riscv32-fat32-demo
             COMMAND riscv32-emulator
                 ${CMAKE_CURRENT_BINARY_DIR}/guest/fat32-demo.elf
@@ -233,6 +248,7 @@ if(CLANG_FORMAT_EXECUTABLE)
         guest/runtime_test.c
         guest/timer_interrupt_demo.c
         guest/block_storage_demo.c
+        guest/block_storage_interrupt_demo.c
         guest/block_storage.h
         guest/block_storage.c
         guest/fat32.h

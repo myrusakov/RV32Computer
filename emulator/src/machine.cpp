@@ -21,8 +21,11 @@ constexpr uint32_t MSTATUS_MPIE = 1U << 7U;
 constexpr uint32_t MSTATUS_MPP_MASK = 3U << 11U;
 constexpr uint32_t MSTATUS_MPP_MACHINE = 3U << 11U;
 constexpr uint32_t MIE_MTIE = 1U << 7U;
+constexpr uint32_t MIE_MEIE = 1U << 11U;
 constexpr uint32_t MIP_MTIP = 1U << 7U;
+constexpr uint32_t MIP_MEIP = 1U << 11U;
 constexpr uint32_t MACHINE_TIMER_INTERRUPT_CAUSE = 0x80000007U;
+constexpr uint32_t MACHINE_EXTERNAL_INTERRUPT_CAUSE = 0x8000000bU;
 
 int32_t signExtend(const uint32_t value, const unsigned bitCount)
 {
@@ -104,6 +107,8 @@ void Machine::reset(const uint32_t entryPoint)
     _storageError = STORAGE_ERROR_NONE;
     _storageTransferOffset = 0;
     _storageBusy = false;
+    _storageInterruptEnabled = false;
+    _storageInterruptPending = false;
     _stopReason = StopReason::none;
     _error.clear();
 }
@@ -176,6 +181,8 @@ void Machine::mountStorageImage(std::vector<uint8_t> image)
     _storageError = STORAGE_ERROR_NONE;
     _storageTransferOffset = 0U;
     _storageBusy = false;
+    _storageInterruptEnabled = false;
+    _storageInterruptPending = false;
 }
 
 void Machine::setUartOutput(std::function<void(uint8_t)> output)
@@ -334,7 +341,15 @@ bool Machine::readCsr(const uint32_t address, uint32_t& value)
         value = _mtval;
         return true;
     case CSR_MIP:
-        value = timerInterruptPending() ? MIP_MTIP : 0U;
+        value = 0U;
+        if (timerInterruptPending())
+        {
+            value |= MIP_MTIP;
+        }
+        if (storageExternalInterruptPending())
+        {
+            value |= MIP_MEIP;
+        }
         return true;
     default:
         return fail("Unsupported CSR " + hexValue(address));
@@ -349,7 +364,7 @@ bool Machine::writeCsr(const uint32_t address, const uint32_t value)
         _mstatus = value & (MSTATUS_MIE | MSTATUS_MPIE | MSTATUS_MPP_MASK);
         return true;
     case CSR_MIE:
-        _mie = value & MIE_MTIE;
+        _mie = value & (MIE_MTIE | MIE_MEIE);
         return true;
     case CSR_MTVEC:
         if ((value & 3U) != 0U)
@@ -382,7 +397,12 @@ bool Machine::timerInterruptPending() const
     return _timerCompare != std::numeric_limits<uint64_t>::max() && _statistics.cycles >= _timerCompare;
 }
 
-void Machine::enterTimerInterrupt()
+bool Machine::storageExternalInterruptPending() const
+{
+    return _storageInterruptEnabled && _storageInterruptPending;
+}
+
+void Machine::enterMachineInterrupt(const uint32_t cause)
 {
     if ((_mstatus & MSTATUS_MIE) != 0U)
     {
@@ -394,10 +414,9 @@ void Machine::enterTimerInterrupt()
     }
     _mstatus = (_mstatus & ~(MSTATUS_MIE | MSTATUS_MPP_MASK)) | MSTATUS_MPP_MACHINE;
     _mepc = _pc;
-    _mcause = MACHINE_TIMER_INTERRUPT_CAUSE;
+    _mcause = cause;
     _mtval = 0U;
     _pc = _mtvec;
-    ++_statistics.machineTimerInterrupts;
 }
 
 void Machine::advanceIdleCycles(uint64_t cycles)
@@ -599,6 +618,7 @@ bool Machine::startStorage(const uint32_t command)
     }
 
     _storageError = STORAGE_ERROR_NONE;
+    _storageInterruptPending = false;
     if (command != STORAGE_COMMAND_READ)
     {
         setStorageError(STORAGE_ERROR_INVALID_COMMAND);
@@ -654,6 +674,7 @@ void Machine::tickStorage()
     {
         _storageBusy = false;
         _storageActiveCommand = 0U;
+        _storageInterruptPending = true;
         ++_statistics.storageCompletedCommands;
     }
 }
@@ -967,6 +988,12 @@ bool Machine::readMemory(const uint32_t address, const unsigned width, uint32_t&
         case STORAGE_ERROR:
             value = _storageError;
             break;
+        case STORAGE_INTERRUPT_ENABLE:
+            value = _storageInterruptEnabled ? STORAGE_INTERRUPT_COMPLETION : 0U;
+            break;
+        case STORAGE_INTERRUPT_STATUS:
+            value = _storageInterruptPending ? STORAGE_INTERRUPT_COMPLETION : 0U;
+            break;
         default:
             return fail("Read from unknown storage register " + hexValue(address));
         }
@@ -1146,7 +1173,8 @@ bool Machine::writeMemory(const uint32_t address, const unsigned width, const ui
         }
 
         ++_statistics.mmioWrites;
-        if (_storageBusy && address != STORAGE_COMMAND)
+        if (_storageBusy && address != STORAGE_COMMAND && address != STORAGE_INTERRUPT_ENABLE &&
+            address != STORAGE_INTERRUPT_STATUS)
         {
             setStorageError(STORAGE_ERROR_BUSY);
             return true;
@@ -1167,6 +1195,15 @@ bool Machine::writeMemory(const uint32_t address, const unsigned width, const ui
             return true;
         case STORAGE_COMMAND:
             return startStorage(value);
+        case STORAGE_INTERRUPT_ENABLE:
+            _storageInterruptEnabled = (value & STORAGE_INTERRUPT_COMPLETION) != 0U;
+            return true;
+        case STORAGE_INTERRUPT_STATUS:
+            if ((value & STORAGE_INTERRUPT_COMPLETION) != 0U)
+            {
+                _storageInterruptPending = false;
+            }
+            return true;
         default:
             return fail("Write to unknown storage register " + hexValue(address));
         }
@@ -1279,9 +1316,15 @@ bool Machine::step()
     {
         return false;
     }
-    if ((_mstatus & MSTATUS_MIE) != 0U && (_mie & MIE_MTIE) != 0U && timerInterruptPending())
+    if ((_mstatus & MSTATUS_MIE) != 0U && (_mie & MIE_MEIE) != 0U && storageExternalInterruptPending())
     {
-        enterTimerInterrupt();
+        enterMachineInterrupt(MACHINE_EXTERNAL_INTERRUPT_CAUSE);
+        ++_statistics.machineExternalInterrupts;
+    }
+    else if ((_mstatus & MSTATUS_MIE) != 0U && (_mie & MIE_MTIE) != 0U && timerInterruptPending())
+    {
+        enterMachineInterrupt(MACHINE_TIMER_INTERRUPT_CAUSE);
+        ++_statistics.machineTimerInterrupts;
     }
     if ((_pc & 3U) != 0U)
     {
@@ -1718,10 +1761,25 @@ bool Machine::step()
             const uint64_t cyclesAfterInstruction = _statistics.cycles == std::numeric_limits<uint64_t>::max()
                                                         ? _statistics.cycles
                                                         : _statistics.cycles + 1U;
+            uint64_t nextWakeCycle = std::numeric_limits<uint64_t>::max();
             if ((_mstatus & MSTATUS_MIE) != 0U && (_mie & MIE_MTIE) != 0U &&
                 _timerCompare != std::numeric_limits<uint64_t>::max() && _timerCompare > cyclesAfterInstruction)
             {
-                idleCyclesAfterInstruction = _timerCompare - cyclesAfterInstruction;
+                nextWakeCycle = _timerCompare;
+            }
+            if ((_mstatus & MSTATUS_MIE) != 0U && (_mie & MIE_MEIE) != 0U && _storageInterruptEnabled && _storageBusy)
+            {
+                const uint64_t byteCount = static_cast<uint64_t>(_storageCount) * STORAGE_SECTOR_SIZE;
+                const uint64_t remainingCycles = byteCount - _storageTransferOffset;
+                const uint64_t completionCycle =
+                    remainingCycles > std::numeric_limits<uint64_t>::max() - _statistics.cycles
+                        ? std::numeric_limits<uint64_t>::max()
+                        : _statistics.cycles + remainingCycles;
+                nextWakeCycle = std::min(nextWakeCycle, completionCycle);
+            }
+            if (nextWakeCycle > cyclesAfterInstruction && nextWakeCycle != std::numeric_limits<uint64_t>::max())
+            {
+                idleCyclesAfterInstruction = nextWakeCycle - cyclesAfterInstruction;
             }
         }
         else if (funct3 != 0U)

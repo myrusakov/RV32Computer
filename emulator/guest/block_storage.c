@@ -12,11 +12,14 @@
 #define STORAGE_SECTOR_COUNT_LOW (*(volatile const uint32_t*)0x1000601cu)
 #define STORAGE_SECTOR_COUNT_HIGH (*(volatile const uint32_t*)0x10006020u)
 #define STORAGE_ERROR (*(volatile const uint32_t*)0x10006024u)
+#define STORAGE_INTERRUPT_ENABLE (*(volatile uint32_t*)0x10006028u)
+#define STORAGE_INTERRUPT_STATUS (*(volatile uint32_t*)0x1000602cu)
 
 #define STORAGE_COMMAND_READ 1u
 #define STORAGE_STATUS_PRESENT 1u
 #define STORAGE_STATUS_BUSY (1u << 1u)
 #define STORAGE_STATUS_ERROR (1u << 2u)
+#define STORAGE_INTERRUPT_COMPLETION 1u
 
 int block_storage_is_present(void)
 {
@@ -34,7 +37,7 @@ uint32_t block_storage_last_error(void)
     return STORAGE_ERROR;
 }
 
-int block_storage_read(const uint32_t firstSector, const uint32_t sectorCount, void* const destination)
+int block_storage_start_read(const uint32_t firstSector, const uint32_t sectorCount, void* const destination)
 {
     if (!block_storage_is_present() || sectorCount == 0u || destination == 0)
     {
@@ -52,9 +55,44 @@ int block_storage_read(const uint32_t firstSector, const uint32_t sectorCount, v
     STORAGE_COUNT = sectorCount;
     STORAGE_COMMAND = STORAGE_COMMAND_READ;
 
-    while ((STORAGE_STATUS & STORAGE_STATUS_BUSY) != 0u)
+    return (STORAGE_STATUS & (STORAGE_STATUS_BUSY | STORAGE_STATUS_ERROR)) == STORAGE_STATUS_BUSY;
+}
+
+int block_storage_is_busy(void)
+{
+    return (STORAGE_STATUS & STORAGE_STATUS_BUSY) != 0u;
+}
+
+int block_storage_read_succeeded(void)
+{
+    return (STORAGE_STATUS & (STORAGE_STATUS_BUSY | STORAGE_STATUS_ERROR)) == 0u;
+}
+
+void block_storage_set_completion_interrupt_enabled(const int enabled)
+{
+    STORAGE_INTERRUPT_ENABLE = enabled ? STORAGE_INTERRUPT_COMPLETION : 0u;
+}
+
+int block_storage_completion_interrupt_pending(void)
+{
+    return (STORAGE_INTERRUPT_STATUS & STORAGE_INTERRUPT_COMPLETION) != 0u;
+}
+
+void block_storage_acknowledge_completion_interrupt(void)
+{
+    STORAGE_INTERRUPT_STATUS = STORAGE_INTERRUPT_COMPLETION;
+}
+
+int block_storage_read(const uint32_t firstSector, const uint32_t sectorCount, void* const destination)
+{
+    if (!block_storage_start_read(firstSector, sectorCount, destination))
+    {
+        return 0;
+    }
+
+    while (block_storage_is_busy())
     {
     }
 
-    return (STORAGE_STATUS & STORAGE_STATUS_ERROR) == 0u;
+    return block_storage_read_succeeded();
 }

@@ -96,12 +96,15 @@ constexpr uint32_t STORAGE_SECTOR_SIZE_REGISTER = STORAGE_BASE + 24U;
 constexpr uint32_t STORAGE_SECTOR_COUNT_LOW = STORAGE_BASE + 28U;
 constexpr uint32_t STORAGE_SECTOR_COUNT_HIGH = STORAGE_BASE + 32U;
 constexpr uint32_t STORAGE_ERROR = STORAGE_BASE + 36U;
-constexpr uint32_t STORAGE_END = STORAGE_BASE + 40U;
+constexpr uint32_t STORAGE_INTERRUPT_ENABLE = STORAGE_BASE + 40U;
+constexpr uint32_t STORAGE_INTERRUPT_STATUS = STORAGE_BASE + 44U;
+constexpr uint32_t STORAGE_END = STORAGE_BASE + 48U;
 constexpr uint32_t STORAGE_SECTOR_SIZE = 512U;
 constexpr uint32_t STORAGE_COMMAND_READ = 1U;
 constexpr uint32_t STORAGE_STATUS_PRESENT = 1U;
 constexpr uint32_t STORAGE_STATUS_BUSY = 1U << 1U;
 constexpr uint32_t STORAGE_STATUS_ERROR = 1U << 2U;
+constexpr uint32_t STORAGE_INTERRUPT_COMPLETION = 1U;
 constexpr uint32_t STORAGE_ERROR_NONE = 0U;
 constexpr uint32_t STORAGE_ERROR_NO_MEDIA = 1U;
 constexpr uint32_t STORAGE_ERROR_BUSY = 2U;
@@ -218,6 +221,7 @@ struct Statistics
     uint64_t storageCyclesBusy = 0;
     uint64_t storageErrors = 0;
     uint64_t machineTimerInterrupts = 0;
+    uint64_t machineExternalInterrupts = 0;
     uint64_t idleCycles = 0;
     uint64_t keyboardEvents = 0;
     uint64_t keyboardEventsDropped = 0;
@@ -269,7 +273,8 @@ class Machine
     bool readCsr(uint32_t address, uint32_t& value);
     bool writeCsr(uint32_t address, uint32_t value);
     bool timerInterruptPending() const;
-    void enterTimerInterrupt();
+    bool storageExternalInterruptPending() const;
+    void enterMachineInterrupt(uint32_t cause);
     void advanceIdleCycles(uint64_t cycles);
     void tickDevices();
     bool startBlitter(uint32_t command);
@@ -337,5 +342,7 @@ class Machine
     uint32_t _storageError = STORAGE_ERROR_NONE;
     uint64_t _storageTransferOffset = 0;
     bool _storageBusy = false;
+    bool _storageInterruptEnabled = false;
+    bool _storageInterruptPending = false;
 };
 } // namespace riscv32

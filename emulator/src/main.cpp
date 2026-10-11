@@ -373,10 +373,11 @@ void printStatistics(const riscv32::Machine& machine, const Options& options, co
                 wallSeconds > 0.0 ? static_cast<double>(stats.instructions) / wallSeconds / 1000000.0 : 0.0);
     output << std::defaultfloat;
 
-    if (stats.machineTimerInterrupts != 0U || stats.idleCycles != 0U)
+    if (stats.machineTimerInterrupts != 0U || stats.machineExternalInterrupts != 0U || stats.idleCycles != 0U)
     {
         printSection(output, "Interrupts and idle");
         printMetric(output, "Machine timer interrupts", stats.machineTimerInterrupts);
+        printMetric(output, "Machine external interrupts", stats.machineExternalInterrupts);
         printMetric(output, "WFI idle cycles", stats.idleCycles);
         output << std::fixed << std::setprecision(2);
         printMetric(output, "Idle percent", 100.0 * ratio(stats.idleCycles, stats.cycles));
@@ -507,7 +508,7 @@ bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machin
     const riscv32::Statistics& stats = machine.statistics();
     const SampleSummary frameInstructions = summarizeSamples(stats.frameInstructions);
     const SampleSummary frameCycles = summarizeSamples(stats.frameCycles);
-    output << std::setprecision(17) << "{\n  \"schema_version\": 5,\n  \"program\": ";
+    output << std::setprecision(17) << "{\n  \"schema_version\": 6,\n  \"program\": ";
     writeJsonString(output, options.elfPath);
     output << ",\n  \"configuration\": {\n    \"clock_hz\": " << options.clockHz
            << ",\n    \"ram_bytes\": " << options.ramSize << ",\n    \"disk_image\": ";
@@ -593,6 +594,7 @@ bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machin
         << ",\n    \"errors\": " << stats.storageErrors
         << ",\n    \"busy_ratio\": " << ratio(stats.storageCyclesBusy, stats.cycles)
         << "\n  },\n  \"interrupts\": {\n    \"machine_timer\": " << stats.machineTimerInterrupts
+        << ",\n    \"machine_external\": " << stats.machineExternalInterrupts
         << ",\n    \"wfi_idle_cycles\": " << stats.idleCycles
         << ",\n    \"idle_ratio\": " << ratio(stats.idleCycles, stats.cycles)
         << "\n  },\n  \"input\": {\n    \"keyboard_events\": " << stats.keyboardEvents

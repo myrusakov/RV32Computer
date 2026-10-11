@@ -15,7 +15,8 @@ Implemented in v0.1:
   `0x10000004` (bit 0 is always one);
 - virtual timer, clock information and writable comparison value starting at
   `0x10001000`;
-- machine-mode timer interrupts, CSR instructions, `MRET` and `WFI`;
+- machine-mode timer and storage-completion interrupts, CSR instructions,
+  `MRET` and `WFI`;
 - 640 x 480, 8-bit indexed framebuffer with a 256-color palette;
 - keyboard event queue and polled mouse state;
 - asynchronous rectangle fill, copy and transparent-copy blitter;
@@ -52,6 +53,7 @@ the shared run configurations in the next menu:
 - `Blitter accelerated`;
 - `Timer interrupts`;
 - `Block storage`;
+- `Block storage interrupts`;
 - `FAT32 demo`;
 - `Input RV32I`;
 - `Framebuffer RV32IM`.
@@ -142,6 +144,15 @@ cmake --build build --target riscv32-block-storage-demo
 build/riscv32-emulator.exe build/guest/block-storage-demo.elf --disk build/guest/block-storage-test.img --mhz 10 --turbo --stats
 ```
 
+The interrupt variant performs the same read but sleeps with `WFI` while the
+controller is busy. Completion raises a machine external interrupt, whose
+handler acknowledges the controller before returning with `MRET`:
+
+```powershell
+cmake --build build --target riscv32-block-storage-interrupt-demo
+build/riscv32-emulator.exe build/guest/block-storage-interrupt-demo.elf --disk build/guest/block-storage-test.img --mhz 10 --turbo --stats
+```
+
 The FAT32 demo mounts a generated 33 MiB FAT32 image, finds the 8.3 file
 `HEROES.TXT` in the root directory and reads its 1,300 bytes through a
 three-cluster FAT chain:
@@ -230,20 +241,24 @@ When the cycle count reaches the comparison value, bit 7 (`MTIP`) becomes
 pending in `mip`. If bit 7 (`MTIE`) in `mie` and bit 3 (`MIE`) in `mstatus`
 are both set, the CPU saves the interrupted PC in `mepc`, writes
 `0x80000007` to `mcause`, disables nested machine interrupts and jumps to the
-direct-mode address in `mtvec`. The handler schedules its next comparison and
-returns with `MRET`.
+direct-mode address in `mtvec`. Storage completion similarly drives bit 11
+(`MEIP`); with bit 11 (`MEIE`) enabled, it enters the same `mtvec` with
+`mcause = 0x8000000b`. Machine external interrupts have priority over timer
+interrupts. A handler identifies the source from `mcause`, acknowledges it at
+the device, and returns with `MRET`.
 
 The supported machine CSRs are `mstatus`, `mie`, `mtvec`, `mscratch`, `mepc`,
 `mcause`, `mtval` and read-only `mip`. The emulator implements `CSRRW`,
 `CSRRS`, `CSRRC` and their immediate forms. Only direct `mtvec` mode is
 currently supported.
 
-`WFI` fast-forwards virtual time to the next enabled timer comparison instead
-of executing a software polling loop. These skipped cycles count as WFI idle
-cycles and continue advancing asynchronous devices such as the blitter. If no
-future enabled timer interrupt exists, `WFI` behaves as a no-op rather than
-blocking the emulator forever. Console and JSON statistics distinguish active
-CPI from effective CPI including idle time.
+`WFI` fast-forwards virtual time to the next enabled timer comparison or
+storage completion instead of executing a software polling loop. These skipped
+cycles count as WFI idle cycles and continue advancing asynchronous devices
+such as the blitter and storage controller. If no future enabled interrupt
+exists, `WFI` behaves as a no-op rather than blocking the emulator forever.
+Console and JSON statistics distinguish active CPI from effective CPI including
+idle time and report timer and external interrupts separately.
 
 ## Display
 
@@ -331,6 +346,8 @@ The asynchronous block controller uses 32-bit MMIO registers:
 | `0x1000601c` | read | mounted sector count, low 32 bits |
 | `0x10006020` | read | mounted sector count, high 32 bits |
 | `0x10006024` | read | last error code |
+| `0x10006028` | read/write | completion interrupt enable: bit 0 |
+| `0x1000602c` | read/write | completion pending: bit 0; write 1 to acknowledge |
 
 The error codes are 0 for none, 1 for no media, 2 for a command or register
 write while busy, 3 for an unknown command, 4 for a destination outside RAM,
@@ -341,7 +358,16 @@ A driver sets the starting sector, RAM destination and count, writes command 1,
 then polls the busy bit. The initial timing model transfers one byte per virtual
 CPU cycle, independently of instruction execution and the blitter. Statistics
 report started and completed reads, sectors, bytes, busy cycles and rejected
-requests. Storage completion does not raise an interrupt yet.
+requests.
+
+Polling remains supported. Alternatively, the guest clears a stale pending
+bit, enables bit 0 at `0x10006028`, enables `MEIE` and global `MIE`, starts the
+read and executes `WFI`. Completion latches bit 0 at `0x1000602c` and directly
+raises the machine external interrupt (`MEIP`). The handler must write 1 back
+to the pending register before `MRET`; otherwise the level-triggered interrupt
+is immediately taken again. A new storage command also clears stale completion
+pending state. There is no PLIC yet because storage is the only external
+interrupt source.
 
 ### Guest FAT32 layer
 

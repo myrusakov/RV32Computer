@@ -9,8 +9,10 @@ current emulator contract.
 
 - RISC-V RV32I, little-endian.
 - Machine mode, no MMU.
-- Minimal machine-mode timer interrupt support with direct `mtvec`, the
-  required machine CSRs, CSR read/modify/write instructions, `MRET` and `WFI`.
+- Minimal machine-mode timer and external interrupt support with direct
+  `mtvec`, the required machine CSRs, CSR read/modify/write instructions,
+  `MRET` and `WFI`. Storage completion currently drives `MEIP` directly; a PLIC
+  is deferred until more external interrupt sources exist.
 - Bare-metal guest runtime implements compiler arithmetic helpers in RV32I
   software; optimized guest builds therefore remain valid for the base ISA.
 - Bare-metal guest software has a read-only FAT32 layer over the block-storage
@@ -48,7 +50,9 @@ current emulator contract.
 - Read-only asynchronous block storage controller at `0x10006000`. A host raw
   image models the future SD card. The guest selects 512-byte sectors and a RAM
   destination, starts a read, and polls status while the controller transfers
-  one byte per virtual cycle.
+  one byte per virtual cycle. Optional completion-enable and write-one-to-clear
+  pending registers at offsets `0x28` and `0x2c` raise a machine external
+  interrupt, allowing the guest to wait with `WFI` instead of polling.
 
 The emulator exposes instruction, cycle and memory-access counters and can model
 unlimited or any positive integer MHz frequency. Real-time pacing is optional:

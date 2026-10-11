@@ -620,6 +620,63 @@ void testBlockStorage()
     CHECK(noMedia.statistics().storageErrors == 1U);
 }
 
+void testBlockStorageInterrupt()
+{
+    constexpr uint32_t csrMstatus = 0x300U;
+    constexpr uint32_t csrMie = 0x304U;
+    constexpr uint32_t csrMtvec = 0x305U;
+    constexpr uint32_t csrMcause = 0x342U;
+    constexpr uint32_t csrMip = 0x344U;
+    constexpr uint32_t machineInterruptEnable = 1U << 3U;
+    constexpr uint32_t machineExternalInterruptEnable = 1U << 11U;
+    constexpr uint32_t machineExternalInterruptPending = 1U << 11U;
+    constexpr uint32_t machineExternalInterruptCause = 0x8000000bU;
+    constexpr uint32_t handlerAddress = 48U;
+    constexpr uint32_t destination = riscv32::RAM_BASE + 512U;
+
+    std::vector<uint8_t> image(riscv32::STORAGE_SECTOR_SIZE);
+    for (std::size_t i = 0U; i < image.size(); ++i)
+    {
+        image[i] = static_cast<uint8_t>((i * 29U + 7U) & 0xffU);
+    }
+
+    riscv32::Machine machine(4096);
+    machine.mountStorageImage(image);
+    loadAndReset(machine, words({encodeS(0, 2, 1, 2), encodeS(4, 2, 1, 2), encodeS(8, 4, 1, 2), encodeS(12, 5, 1, 2),
+                                 encodeS(40, 7, 1, 2), encodeCsr(csrMtvec, 8, 1, 0), encodeCsr(csrMie, 9, 2, 0),
+                                 encodeCsr(csrMstatus, 10, 2, 0), encodeS(16, 6, 1, 2), 0x10500073U, 0x00100073U,
+                                 encodeI(0, 0, 0, 0), encodeCsr(csrMcause, 0, 2, 11), encodeCsr(csrMip, 0, 2, 13),
+                                 encodeS(44, 12, 1, 2), 0x30200073U}));
+    machine.setRegister(1, riscv32::STORAGE_BASE);
+    machine.setRegister(2, 0U);
+    machine.setRegister(4, destination);
+    machine.setRegister(5, 1U);
+    machine.setRegister(6, riscv32::STORAGE_COMMAND_READ);
+    machine.setRegister(7, riscv32::STORAGE_INTERRUPT_COMPLETION);
+    machine.setRegister(8, handlerAddress);
+    machine.setRegister(9, machineExternalInterruptEnable);
+    machine.setRegister(10, machineInterruptEnable);
+    machine.setRegister(12, riscv32::STORAGE_INTERRUPT_COMPLETION);
+
+    for (int i = 0; i < 32 && machine.step(); ++i)
+    {
+    }
+
+    CHECK(machine.stopReason() == riscv32::StopReason::ebreak);
+    CHECK(machine.registerValue(11) == machineExternalInterruptCause);
+    CHECK(machine.registerValue(13) == machineExternalInterruptPending);
+    const uint32_t expected = static_cast<uint32_t>(image[0]) | (static_cast<uint32_t>(image[1]) << 8U) |
+                              (static_cast<uint32_t>(image[2]) << 16U) | (static_cast<uint32_t>(image[3]) << 24U);
+    CHECK(machine.debugRead32(destination) == expected);
+    CHECK(machine.statistics().storageCompletedCommands == 1U);
+    CHECK(machine.statistics().storageCyclesBusy == riscv32::STORAGE_SECTOR_SIZE);
+    CHECK(machine.statistics().machineExternalInterrupts == 1U);
+    CHECK(machine.statistics().machineTimerInterrupts == 0U);
+    CHECK(machine.statistics().idleCycles == 510U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::WFI) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::MRET) == 1U);
+}
+
 void testInputController()
 {
     riscv32::Machine machine(4096);
@@ -764,6 +821,7 @@ int main()
     testDisplay();
     testBlitter();
     testBlockStorage();
+    testBlockStorageInterrupt();
     testInputController();
     testElfAndUartIntegration();
     testFaults();
