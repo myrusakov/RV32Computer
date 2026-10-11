@@ -71,6 +71,11 @@ uint32_t encodeS(const int32_t immediate, const uint32_t rs2, const uint32_t rs1
     return (imm >> 5U) << 25U | rs2 << 20U | rs1 << 15U | funct3 << 12U | (imm & 0x1fU) << 7U | 0x23U;
 }
 
+uint32_t encodeCsr(const uint32_t csr, const uint32_t source, const uint32_t funct3, const uint32_t rd)
+{
+    return csr << 20U | source << 15U | funct3 << 12U | rd << 7U | 0x73U;
+}
+
 uint32_t encodeB(const int32_t immediate, const uint32_t rs2, const uint32_t rs1, const uint32_t funct3)
 {
     const uint32_t imm = static_cast<uint32_t>(immediate) & 0x1fffU;
@@ -330,6 +335,37 @@ void testInstructionStatistics()
     CHECK(std::string(riscv32::instructionKindName(riscv32::InstructionKind::BNE)) == "BNE");
 }
 
+void testCsrInstructions()
+{
+    constexpr uint32_t csrMscratch = 0x340U;
+    riscv32::Machine machine(4096);
+    loadAndReset(machine, words({encodeCsr(csrMscratch, 1, 1, 3), encodeCsr(csrMscratch, 2, 2, 4),
+                                 encodeCsr(csrMscratch, 1, 3, 5), encodeCsr(csrMscratch, 5, 5, 6),
+                                 encodeCsr(csrMscratch, 2, 6, 7), encodeCsr(csrMscratch, 1, 7, 8),
+                                 encodeCsr(csrMscratch, 0, 2, 9)}));
+    machine.setRegister(1, 0x0fU);
+    machine.setRegister(2, 0x30U);
+
+    for (int i = 0; i < 7; ++i)
+    {
+        CHECK(machine.step());
+    }
+
+    CHECK(machine.registerValue(3) == 0U);
+    CHECK(machine.registerValue(4) == 0x0fU);
+    CHECK(machine.registerValue(5) == 0x3fU);
+    CHECK(machine.registerValue(6) == 0x30U);
+    CHECK(machine.registerValue(7) == 5U);
+    CHECK(machine.registerValue(8) == 7U);
+    CHECK(machine.registerValue(9) == 6U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::CSRRW) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::CSRRS) == 2U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::CSRRC) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::CSRRWI) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::CSRRSI) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::CSRRCI) == 1U);
+}
+
 void testTimer()
 {
     riscv32::Machine machine(4096, false, 1000000U);
@@ -356,6 +392,45 @@ void testTimer()
     readOnlyTimer.setRegister(2, 0x12345678U);
     CHECK(!readOnlyTimer.step());
     CHECK(readOnlyTimer.error().find("read-only timer") != std::string::npos);
+}
+
+void testTimerInterrupt()
+{
+    constexpr uint32_t csrMstatus = 0x300U;
+    constexpr uint32_t csrMie = 0x304U;
+    constexpr uint32_t csrMtvec = 0x305U;
+    constexpr uint32_t csrMcause = 0x342U;
+    constexpr uint32_t machineInterruptEnable = 1U << 3U;
+    constexpr uint32_t machineTimerInterruptEnable = 1U << 7U;
+    constexpr uint32_t handlerAddress = 0x20U;
+    constexpr uint32_t timerInterruptCause = 0x80000007U;
+
+    riscv32::Machine machine(4096);
+    loadAndReset(machine,
+                 words({encodeS(24, 5, 6, 2), encodeS(28, 7, 6, 2), encodeCsr(csrMtvec, 4, 1, 0),
+                        encodeCsr(csrMie, 1, 2, 0), encodeCsr(csrMstatus, 2, 2, 0), 0x10500073U, 0x00100073U,
+                        encodeI(0, 0, 0, 0), encodeCsr(csrMcause, 0, 2, 3), encodeCsr(csrMie, 0, 1, 0), 0x30200073U}));
+    machine.setRegister(1, machineTimerInterruptEnable);
+    machine.setRegister(2, machineInterruptEnable);
+    machine.setRegister(4, handlerAddress);
+    machine.setRegister(5, 20U);
+    machine.setRegister(6, riscv32::TIMER_BASE);
+    machine.setRegister(7, 0U);
+
+    for (int i = 0; i < 9; ++i)
+    {
+        CHECK(machine.step());
+    }
+    CHECK(!machine.step());
+
+    CHECK(machine.stopReason() == riscv32::StopReason::ebreak);
+    CHECK(machine.registerValue(3) == timerInterruptCause);
+    CHECK(machine.statistics().machineTimerInterrupts == 1U);
+    CHECK(machine.statistics().idleCycles == 14U);
+    CHECK(machine.statistics().instructions == 10U);
+    CHECK(machine.statistics().cycles == 24U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::WFI) == 1U);
+    CHECK(instructionCount(machine, riscv32::InstructionKind::MRET) == 1U);
 }
 
 void testDisplay()
@@ -625,7 +700,9 @@ int main()
     testJumpsAndStops();
     testMExtension();
     testInstructionStatistics();
+    testCsrInstructions();
     testTimer();
+    testTimerInterrupt();
     testDisplay();
     testBlitter();
     testInputController();

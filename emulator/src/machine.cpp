@@ -8,6 +8,22 @@
 
 namespace
 {
+constexpr uint32_t CSR_MSTATUS = 0x300U;
+constexpr uint32_t CSR_MIE = 0x304U;
+constexpr uint32_t CSR_MTVEC = 0x305U;
+constexpr uint32_t CSR_MSCRATCH = 0x340U;
+constexpr uint32_t CSR_MEPC = 0x341U;
+constexpr uint32_t CSR_MCAUSE = 0x342U;
+constexpr uint32_t CSR_MTVAL = 0x343U;
+constexpr uint32_t CSR_MIP = 0x344U;
+constexpr uint32_t MSTATUS_MIE = 1U << 3U;
+constexpr uint32_t MSTATUS_MPIE = 1U << 7U;
+constexpr uint32_t MSTATUS_MPP_MASK = 3U << 11U;
+constexpr uint32_t MSTATUS_MPP_MACHINE = 3U << 11U;
+constexpr uint32_t MIE_MTIE = 1U << 7U;
+constexpr uint32_t MIP_MTIP = 1U << 7U;
+constexpr uint32_t MACHINE_TIMER_INTERRUPT_CAUSE = 0x80000007U;
+
 int32_t signExtend(const uint32_t value, const unsigned bitCount)
 {
     const uint32_t signBit = uint32_t{1} << (bitCount - 1U);
@@ -27,11 +43,11 @@ namespace riscv32
 const char* instructionKindName(const InstructionKind kind)
 {
     static constexpr std::array<const char*, INSTRUCTION_KIND_COUNT> names = {
-        "LUI",   "AUIPC", "JAL",    "JALR",  "BEQ",  "BNE",  "BLT",  "BGE",   "BLTU",    "BGEU",
-        "LB",    "LH",    "LW",     "LBU",   "LHU",  "SB",   "SH",   "SW",    "ADDI",    "SLTI",
-        "SLTIU", "XORI",  "ORI",    "ANDI",  "SLLI", "SRLI", "SRAI", "ADD",   "SUB",     "SLL",
-        "SLT",   "SLTU",  "XOR",    "SRL",   "SRA",  "OR",   "AND",  "FENCE", "ECALL",   "EBREAK",
-        "MUL",   "MULH",  "MULHSU", "MULHU", "DIV",  "DIVU", "REM",  "REMU",  "ILLEGAL",
+        "LUI",  "AUIPC", "JAL",    "JALR",   "BEQ",   "BNE",   "BLT",   "BGE",    "BLTU",    "BGEU",   "LB",   "LH",
+        "LW",   "LBU",   "LHU",    "SB",     "SH",    "SW",    "ADDI",  "SLTI",   "SLTIU",   "XORI",   "ORI",  "ANDI",
+        "SLLI", "SRLI",  "SRAI",   "ADD",    "SUB",   "SLL",   "SLT",   "SLTU",   "XOR",     "SRL",    "SRA",  "OR",
+        "AND",  "FENCE", "ECALL",  "EBREAK", "CSRRW", "CSRRS", "CSRRC", "CSRRWI", "CSRRSI",  "CSRRCI", "MRET", "WFI",
+        "MUL",  "MULH",  "MULHSU", "MULHU",  "DIV",   "DIVU",  "REM",   "REMU",   "ILLEGAL",
     };
 
     const std::size_t index = static_cast<std::size_t>(kind);
@@ -56,6 +72,14 @@ void Machine::reset(const uint32_t entryPoint)
     _mouseButtons = 0;
     _mouseWheel = 0;
     _mouseSequence = 0;
+    _timerCompare = std::numeric_limits<uint64_t>::max();
+    _mstatus = 0U;
+    _mie = 0U;
+    _mtvec = 0U;
+    _mscratch = 0U;
+    _mepc = 0U;
+    _mcause = 0U;
+    _mtval = 0U;
     _lastFrameInstruction = 0;
     _lastFrameCycle = 0;
     _framePresentationPending = false;
@@ -253,6 +277,111 @@ const std::string& Machine::error() const
 bool Machine::mExtensionEnabled() const
 {
     return _enableMExtension;
+}
+
+bool Machine::readCsr(const uint32_t address, uint32_t& value)
+{
+    switch (address)
+    {
+    case CSR_MSTATUS:
+        value = _mstatus;
+        return true;
+    case CSR_MIE:
+        value = _mie;
+        return true;
+    case CSR_MTVEC:
+        value = _mtvec;
+        return true;
+    case CSR_MSCRATCH:
+        value = _mscratch;
+        return true;
+    case CSR_MEPC:
+        value = _mepc;
+        return true;
+    case CSR_MCAUSE:
+        value = _mcause;
+        return true;
+    case CSR_MTVAL:
+        value = _mtval;
+        return true;
+    case CSR_MIP:
+        value = timerInterruptPending() ? MIP_MTIP : 0U;
+        return true;
+    default:
+        return fail("Unsupported CSR " + hexValue(address));
+    }
+}
+
+bool Machine::writeCsr(const uint32_t address, const uint32_t value)
+{
+    switch (address)
+    {
+    case CSR_MSTATUS:
+        _mstatus = value & (MSTATUS_MIE | MSTATUS_MPIE | MSTATUS_MPP_MASK);
+        return true;
+    case CSR_MIE:
+        _mie = value & MIE_MTIE;
+        return true;
+    case CSR_MTVEC:
+        if ((value & 3U) != 0U)
+        {
+            return fail("Only direct-mode mtvec is supported");
+        }
+        _mtvec = value;
+        return true;
+    case CSR_MSCRATCH:
+        _mscratch = value;
+        return true;
+    case CSR_MEPC:
+        _mepc = value & ~uint32_t{3};
+        return true;
+    case CSR_MCAUSE:
+        _mcause = value;
+        return true;
+    case CSR_MTVAL:
+        _mtval = value;
+        return true;
+    case CSR_MIP:
+        return fail("CSR mip is read-only in this machine");
+    default:
+        return fail("Unsupported CSR " + hexValue(address));
+    }
+}
+
+bool Machine::timerInterruptPending() const
+{
+    return _timerCompare != std::numeric_limits<uint64_t>::max() && _statistics.cycles >= _timerCompare;
+}
+
+void Machine::enterTimerInterrupt()
+{
+    if ((_mstatus & MSTATUS_MIE) != 0U)
+    {
+        _mstatus |= MSTATUS_MPIE;
+    }
+    else
+    {
+        _mstatus &= ~MSTATUS_MPIE;
+    }
+    _mstatus = (_mstatus & ~(MSTATUS_MIE | MSTATUS_MPP_MASK)) | MSTATUS_MPP_MACHINE;
+    _mepc = _pc;
+    _mcause = MACHINE_TIMER_INTERRUPT_CAUSE;
+    _mtval = 0U;
+    _pc = _mtvec;
+    ++_statistics.machineTimerInterrupts;
+}
+
+void Machine::advanceIdleCycles(uint64_t cycles)
+{
+    while (cycles != 0U && _blitterBusy)
+    {
+        ++_statistics.cycles;
+        ++_statistics.idleCycles;
+        tickBlitter();
+        --cycles;
+    }
+    _statistics.cycles += cycles;
+    _statistics.idleCycles += cycles;
 }
 
 bool Machine::validBlitterRectangle(const uint32_t address, const uint32_t stride, const uint32_t width,
@@ -524,6 +653,12 @@ bool Machine::readMemory(const uint32_t address, const unsigned width, uint32_t&
         case TIMER_FREQUENCY_HIGH:
             value = static_cast<uint32_t>(_clockHz >> 32U);
             break;
+        case TIMER_COMPARE_LOW:
+            value = static_cast<uint32_t>(_timerCompare);
+            break;
+        case TIMER_COMPARE_HIGH:
+            value = static_cast<uint32_t>(_timerCompare >> 32U);
+            break;
         default:
             return fail("Read from unknown timer register " + hexValue(address));
         }
@@ -704,6 +839,20 @@ bool Machine::writeMemory(const uint32_t address, const unsigned width, const ui
         if (_uartOutput)
         {
             _uartOutput(static_cast<uint8_t>(value));
+        }
+        return true;
+    }
+
+    if (width == 4U && (address == TIMER_COMPARE_LOW || address == TIMER_COMPARE_HIGH))
+    {
+        ++_statistics.mmioWrites;
+        if (address == TIMER_COMPARE_LOW)
+        {
+            _timerCompare = (_timerCompare & 0xffffffff00000000ULL) | value;
+        }
+        else
+        {
+            _timerCompare = (_timerCompare & 0xffffffffULL) | (static_cast<uint64_t>(value) << 32U);
         }
         return true;
     }
@@ -929,6 +1078,10 @@ bool Machine::step()
     {
         return false;
     }
+    if ((_mstatus & MSTATUS_MIE) != 0U && (_mie & MIE_MTIE) != 0U && timerInterruptPending())
+    {
+        enterTimerInterrupt();
+    }
     if ((_pc & 3U) != 0U)
     {
         return fail("Misaligned instruction address " + hexValue(_pc));
@@ -950,6 +1103,7 @@ bool Machine::step()
     _pc += 4U;
 
     bool succeeded = true;
+    uint64_t idleCyclesAfterInstruction = 0U;
     InstructionKind instructionKind = InstructionKind::ILLEGAL;
     switch (opcode)
     {
@@ -1345,6 +1499,86 @@ bool Machine::step()
             _stopReason = StopReason::ebreak;
             succeeded = false;
         }
+        else if (instruction == 0x30200073U)
+        {
+            instructionKind = InstructionKind::MRET;
+            const bool restoreInterruptEnable = (_mstatus & MSTATUS_MPIE) != 0U;
+            _mstatus =
+                (_mstatus & ~(MSTATUS_MIE | MSTATUS_MPIE | MSTATUS_MPP_MASK)) | MSTATUS_MPIE | MSTATUS_MPP_MACHINE;
+            if (restoreInterruptEnable)
+            {
+                _mstatus |= MSTATUS_MIE;
+            }
+            _pc = _mepc;
+        }
+        else if (instruction == 0x10500073U)
+        {
+            instructionKind = InstructionKind::WFI;
+            const uint64_t cyclesAfterInstruction = _statistics.cycles == std::numeric_limits<uint64_t>::max()
+                                                        ? _statistics.cycles
+                                                        : _statistics.cycles + 1U;
+            if ((_mstatus & MSTATUS_MIE) != 0U && (_mie & MIE_MTIE) != 0U &&
+                _timerCompare != std::numeric_limits<uint64_t>::max() && _timerCompare > cyclesAfterInstruction)
+            {
+                idleCyclesAfterInstruction = _timerCompare - cyclesAfterInstruction;
+            }
+        }
+        else if (funct3 != 0U)
+        {
+            const uint32_t csrAddress = instruction >> 20U;
+            const uint32_t source = funct3 >= 5U ? rs1 : _registers[rs1];
+            uint32_t previous = 0U;
+            succeeded = readCsr(csrAddress, previous);
+            bool write = false;
+            uint32_t replacement = previous;
+            if (succeeded)
+            {
+                switch (funct3)
+                {
+                case 1:
+                    instructionKind = InstructionKind::CSRRW;
+                    replacement = source;
+                    write = true;
+                    break;
+                case 2:
+                    instructionKind = InstructionKind::CSRRS;
+                    replacement = previous | source;
+                    write = rs1 != 0U;
+                    break;
+                case 3:
+                    instructionKind = InstructionKind::CSRRC;
+                    replacement = previous & ~source;
+                    write = rs1 != 0U;
+                    break;
+                case 5:
+                    instructionKind = InstructionKind::CSRRWI;
+                    replacement = source;
+                    write = true;
+                    break;
+                case 6:
+                    instructionKind = InstructionKind::CSRRSI;
+                    replacement = previous | source;
+                    write = source != 0U;
+                    break;
+                case 7:
+                    instructionKind = InstructionKind::CSRRCI;
+                    replacement = previous & ~source;
+                    write = source != 0U;
+                    break;
+                default:
+                    succeeded = fail("Invalid CSR funct3");
+                    break;
+                }
+            }
+            if (succeeded && write)
+            {
+                succeeded = writeCsr(csrAddress, replacement);
+            }
+            if (succeeded)
+            {
+                writeRegister(rd, previous);
+            }
+        }
         else
         {
             succeeded = fail("Unsupported SYSTEM instruction " + hexValue(instruction));
@@ -1360,6 +1594,7 @@ bool Machine::step()
     ++_statistics.instructions;
     ++_statistics.cycles;
     tickBlitter();
+    advanceIdleCycles(idleCyclesAfterInstruction);
     if (succeeded && _framePresentationPending)
     {
         _statistics.frameInstructions.push_back(_statistics.instructions - _lastFrameInstruction);

@@ -30,7 +30,7 @@
 namespace
 {
 constexpr uint64_t HERTZ_PER_MHZ = 1000000U;
-constexpr uint64_t PACING_BATCH_INSTRUCTIONS = 0x4000U;
+constexpr uint64_t PACING_BATCH_CYCLES = 0x4000U;
 constexpr auto SLEEP_RESERVE = std::chrono::milliseconds(2);
 
 class ClockResolutionGuard
@@ -321,7 +321,11 @@ void printStatistics(const riscv32::Machine& machine, const Options& options, co
     printMetric(output, "Instructions", stats.instructions);
     printMetric(output, "Cycles", stats.cycles);
     output << std::fixed << std::setprecision(2);
-    printMetric(output, "CPI", ratio(stats.cycles, stats.instructions));
+    printMetric(output, "Active CPI", ratio(stats.cycles - stats.idleCycles, stats.instructions));
+    if (stats.idleCycles != 0U)
+    {
+        printMetric(output, "Effective CPI with idle", ratio(stats.cycles, stats.instructions));
+    }
     if (options.clockHz != 0U)
     {
         output << std::setprecision(6);
@@ -329,10 +333,20 @@ void printStatistics(const riscv32::Machine& machine, const Options& options, co
     }
     output << std::setprecision(6);
     printMetric(output, "Wall seconds", wallSeconds);
-    output << std::setprecision(2);
+    output << std::setprecision(3);
     printMetric(output, "Host MIPS",
                 wallSeconds > 0.0 ? static_cast<double>(stats.instructions) / wallSeconds / 1000000.0 : 0.0);
     output << std::defaultfloat;
+
+    if (stats.machineTimerInterrupts != 0U || stats.idleCycles != 0U)
+    {
+        printSection(output, "Interrupts and idle");
+        printMetric(output, "Machine timer interrupts", stats.machineTimerInterrupts);
+        printMetric(output, "WFI idle cycles", stats.idleCycles);
+        output << std::fixed << std::setprecision(2);
+        printMetric(output, "Idle percent", 100.0 * ratio(stats.idleCycles, stats.cycles));
+        output << std::defaultfloat;
+    }
 
     printSection(output, "CPU and memory");
     printMetric(output, "Instruction fetches", stats.instructionFetches);
@@ -442,7 +456,7 @@ bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machin
     const riscv32::Statistics& stats = machine.statistics();
     const SampleSummary frameInstructions = summarizeSamples(stats.frameInstructions);
     const SampleSummary frameCycles = summarizeSamples(stats.frameCycles);
-    output << std::setprecision(17) << "{\n  \"schema_version\": 3,\n  \"program\": ";
+    output << std::setprecision(17) << "{\n  \"schema_version\": 4,\n  \"program\": ";
     writeJsonString(output, options.elfPath);
     output << ",\n  \"configuration\": {\n    \"clock_hz\": " << options.clockHz
            << ",\n    \"ram_bytes\": " << options.ramSize << ",\n    \"max_instructions\": " << options.maxInstructions
@@ -464,8 +478,9 @@ bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machin
     output << ",\n    \"program_counter\": " << machine.programCounter() << ",\n    \"error\": ";
     writeJsonString(output, machine.error());
     output << "\n  },\n  \"summary\": {\n    \"instructions\": " << stats.instructions
-           << ",\n    \"cycles\": " << stats.cycles << ",\n    \"cpi\": " << ratio(stats.cycles, stats.instructions)
-           << ",\n    \"virtual_seconds\": ";
+           << ",\n    \"cycles\": " << stats.cycles << ",\n    \"active_cycles\": " << stats.cycles - stats.idleCycles
+           << ",\n    \"active_cpi\": " << ratio(stats.cycles - stats.idleCycles, stats.instructions)
+           << ",\n    \"cpi\": " << ratio(stats.cycles, stats.instructions) << ",\n    \"virtual_seconds\": ";
     if (options.clockHz == 0U)
     {
         output << "null";
@@ -509,6 +524,9 @@ bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machin
         << ",\n    \"bytes_written\": " << stats.blitterBytesWritten
         << ",\n    \"busy_cycles\": " << stats.blitterCyclesBusy
         << ",\n    \"busy_ratio\": " << ratio(stats.blitterCyclesBusy, stats.cycles)
+        << "\n  },\n  \"interrupts\": {\n    \"machine_timer\": " << stats.machineTimerInterrupts
+        << ",\n    \"wfi_idle_cycles\": " << stats.idleCycles
+        << ",\n    \"idle_ratio\": " << ratio(stats.idleCycles, stats.cycles)
         << "\n  },\n  \"input\": {\n    \"keyboard_events\": " << stats.keyboardEvents
         << ",\n    \"keyboard_events_dropped\": " << stats.keyboardEventsDropped
         << ",\n    \"mouse_events\": " << stats.mouseEvents
@@ -649,12 +667,15 @@ int main(const int argc, char** argv)
     const auto start = std::chrono::steady_clock::now();
     uint64_t executed = 0;
     uint64_t displayedFrames = machine.statistics().framesPresented;
+    uint64_t lastWindowUpdateCycle = machine.statistics().cycles;
+    uint64_t lastPacingCycle = machine.statistics().cycles;
     while (!stoppedByWindow && executed < options.maxInstructions &&
            machine.statistics().framesPresented < options.maxFrames && machine.step())
     {
         ++executed;
+        const uint64_t currentCycle = machine.statistics().cycles;
         const bool framePresented = machine.statistics().framesPresented != displayedFrames;
-        if (windowOpen && (framePresented || executed % PACING_BATCH_INSTRUCTIONS == 0U) &&
+        if (windowOpen && (framePresented || currentCycle - lastWindowUpdateCycle >= PACING_BATCH_CYCLES) &&
             !displayWindow.update(machine, framePresented))
         {
             windowOpen = false;
@@ -665,9 +686,14 @@ int main(const int argc, char** argv)
         {
             displayedFrames = machine.statistics().framesPresented;
         }
-        if (pacingClockHz != 0U && executed % PACING_BATCH_INSTRUCTIONS == 0U)
+        if (windowOpen && (framePresented || currentCycle - lastWindowUpdateCycle >= PACING_BATCH_CYCLES))
         {
-            waitForVirtualTime(start, machine.statistics().cycles, pacingClockHz);
+            lastWindowUpdateCycle = currentCycle;
+        }
+        if (pacingClockHz != 0U && currentCycle - lastPacingCycle >= PACING_BATCH_CYCLES)
+        {
+            waitForVirtualTime(start, currentCycle, pacingClockHz);
+            lastPacingCycle = currentCycle;
         }
     }
 

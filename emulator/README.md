@@ -13,7 +13,9 @@ Implemented in v0.1:
 - ELF32 little-endian RISC-V executable loader;
 - transmit-only UART data register at `0x10000000` and ready status at
   `0x10000004` (bit 0 is always one);
-- read-only virtual timer and clock information starting at `0x10001000`;
+- virtual timer, clock information and writable comparison value starting at
+  `0x10001000`;
+- machine-mode timer interrupts, CSR instructions, `MRET` and `WFI`;
 - 640 x 480, 8-bit indexed framebuffer with a 256-color palette;
 - keyboard event queue and polled mouse state;
 - asynchronous rectangle fill, copy and transparent-copy blitter;
@@ -45,6 +47,7 @@ the shared run configurations in the next menu:
 - `Framebuffer RV32I`;
 - `Blitter CPU baseline`;
 - `Blitter accelerated`;
+- `Timer interrupts`;
 - `Input RV32I`;
 - `Framebuffer RV32IM`.
 
@@ -118,6 +121,14 @@ cmake --build build --target riscv32-input-demo
 build/riscv32-emulator.exe build/guest/input-demo.elf --mhz 10 --stats --window
 ```
 
+The timer-interrupt demo programs a periodic comparison value, enables the
+machine timer interrupt and sleeps with `WFI` between five ticks:
+
+```powershell
+cmake --build build --target riscv32-timer-interrupt-demo
+build/riscv32-emulator.exe build/guest/timer-interrupt-demo.elf --mhz 10 --turbo --stats
+```
+
 The blitter benchmark has CPU-only and accelerated builds generated from the
 same source. They draw identical ten-frame scenes, so their guest instruction
 counts and estimated frame rates can be compared directly:
@@ -166,24 +177,49 @@ percentile and maximum instructions and cycles per frame, plus estimated FPS at
 frames, which makes repeatable automated benchmarks possible. Startup work
 before the first present is included in the first frame.
 
-## Virtual timer
+## Virtual timer and interrupts
 
-The timer exposes six read-only 32-bit MMIO registers:
+The timer exposes eight 32-bit MMIO registers:
 
-| Address | Value |
-| --- | --- |
-| `0x10001000` | completed virtual cycles, low 32 bits |
-| `0x10001004` | completed virtual cycles, high 32 bits |
-| `0x10001008` | virtual microseconds, low 32 bits |
-| `0x1000100c` | virtual microseconds, high 32 bits |
-| `0x10001010` | configured frequency in Hz, low 32 bits |
-| `0x10001014` | configured frequency in Hz, high 32 bits |
+| Address | Access | Value |
+| --- | --- | --- |
+| `0x10001000` | read | completed virtual cycles, low 32 bits |
+| `0x10001004` | read | completed virtual cycles, high 32 bits |
+| `0x10001008` | read | virtual microseconds, low 32 bits |
+| `0x1000100c` | read | virtual microseconds, high 32 bits |
+| `0x10001010` | read | configured frequency in Hz, low 32 bits |
+| `0x10001014` | read | configured frequency in Hz, high 32 bits |
+| `0x10001018` | read/write | timer comparison value, low 32 bits |
+| `0x1000101c` | read/write | timer comparison value, high 32 bits |
 
 The cycle count is the source for virtual time, so turbo mode cannot make guest
 time advance faster. To obtain a coherent 64-bit value while it is changing,
 read high, then low, then high again and retry if the two high values differ.
 With `--mhz unlimited`, frequency and virtual microseconds are zero; the cycle
 counter still works.
+
+To update the 64-bit comparison without a transient early interrupt, write
+`0xffffffff` to the low half, then write the high half, then the final low
+half. Its reset value is all ones, which leaves the timer interrupt disabled.
+
+When the cycle count reaches the comparison value, bit 7 (`MTIP`) becomes
+pending in `mip`. If bit 7 (`MTIE`) in `mie` and bit 3 (`MIE`) in `mstatus`
+are both set, the CPU saves the interrupted PC in `mepc`, writes
+`0x80000007` to `mcause`, disables nested machine interrupts and jumps to the
+direct-mode address in `mtvec`. The handler schedules its next comparison and
+returns with `MRET`.
+
+The supported machine CSRs are `mstatus`, `mie`, `mtvec`, `mscratch`, `mepc`,
+`mcause`, `mtval` and read-only `mip`. The emulator implements `CSRRW`,
+`CSRRS`, `CSRRC` and their immediate forms. Only direct `mtvec` mode is
+currently supported.
+
+`WFI` fast-forwards virtual time to the next enabled timer comparison instead
+of executing a software polling loop. These skipped cycles count as WFI idle
+cycles and continue advancing asynchronous devices such as the blitter. If no
+future enabled timer interrupt exists, `WFI` behaves as a no-op rather than
+blocking the emulator forever. Console and JSON statistics distinguish active
+CPI from effective CPI including idle time.
 
 ## Display
 

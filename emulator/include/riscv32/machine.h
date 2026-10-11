@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -21,7 +22,9 @@ constexpr uint32_t TIMER_TIME_US_LOW = TIMER_BASE + 8U;
 constexpr uint32_t TIMER_TIME_US_HIGH = TIMER_BASE + 12U;
 constexpr uint32_t TIMER_FREQUENCY_LOW = TIMER_BASE + 16U;
 constexpr uint32_t TIMER_FREQUENCY_HIGH = TIMER_BASE + 20U;
-constexpr uint32_t TIMER_END = TIMER_BASE + 24U;
+constexpr uint32_t TIMER_COMPARE_LOW = TIMER_BASE + 24U;
+constexpr uint32_t TIMER_COMPARE_HIGH = TIMER_BASE + 28U;
+constexpr uint32_t TIMER_END = TIMER_BASE + 32U;
 constexpr uint32_t DISPLAY_BASE = 0x10002000U;
 constexpr uint32_t DISPLAY_WIDTH_REGISTER = DISPLAY_BASE;
 constexpr uint32_t DISPLAY_HEIGHT_REGISTER = DISPLAY_BASE + 4U;
@@ -135,6 +138,14 @@ enum class InstructionKind : std::size_t
     FENCE,
     ECALL,
     EBREAK,
+    CSRRW,
+    CSRRS,
+    CSRRC,
+    CSRRWI,
+    CSRRSI,
+    CSRRCI,
+    MRET,
+    WFI,
     MUL,
     MULH,
     MULHSU,
@@ -177,6 +188,8 @@ struct Statistics
     uint64_t blitterBytesRead = 0;
     uint64_t blitterBytesWritten = 0;
     uint64_t blitterCyclesBusy = 0;
+    uint64_t machineTimerInterrupts = 0;
+    uint64_t idleCycles = 0;
     uint64_t keyboardEvents = 0;
     uint64_t keyboardEventsDropped = 0;
     uint64_t mouseEvents = 0;
@@ -222,6 +235,11 @@ class Machine
     bool writeRegister(uint32_t index, uint32_t value);
     bool fail(const std::string& message);
     bool executeMExtension(uint32_t instruction, uint32_t rd, uint32_t rs1, uint32_t rs2);
+    bool readCsr(uint32_t address, uint32_t& value);
+    bool writeCsr(uint32_t address, uint32_t value);
+    bool timerInterruptPending() const;
+    void enterTimerInterrupt();
+    void advanceIdleCycles(uint64_t cycles);
     bool startBlitter(uint32_t command);
     bool validBlitterRectangle(uint32_t address, uint32_t stride, uint32_t width, uint32_t height, bool writable) const;
     uint8_t readBlitterByte(uint32_t address);
@@ -251,6 +269,14 @@ class Machine
     std::string _error;
     bool _enableMExtension = false;
     uint64_t _clockHz = 0;
+    uint64_t _timerCompare = std::numeric_limits<uint64_t>::max();
+    uint32_t _mstatus = 0;
+    uint32_t _mie = 0;
+    uint32_t _mtvec = 0;
+    uint32_t _mscratch = 0;
+    uint32_t _mepc = 0;
+    uint32_t _mcause = 0;
+    uint32_t _mtval = 0;
     uint64_t _lastFrameInstruction = 0;
     uint64_t _lastFrameCycle = 0;
     bool _framePresentationPending = false;

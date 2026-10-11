@@ -9,6 +9,8 @@ current emulator contract.
 
 - RISC-V RV32I, little-endian.
 - Machine mode, no MMU.
+- Minimal machine-mode timer interrupt support with direct `mtvec`, the
+  required machine CSRs, CSR read/modify/write instructions, `MRET` and `WFI`.
 - Bare-metal guest runtime implements compiler arithmetic helpers in RV32I
   software; optimized guest builds therefore remain valid for the base ISA.
 - Optional RV32M support for comparison with software multiplication/division.
@@ -22,10 +24,11 @@ current emulator contract.
 ## Current MMIO contract
 
 - Debug UART transmit data at `0x10000000` and ready status at `0x10000004`.
-- Read-only timer at `0x10001000`: 64-bit completed-cycle count at offsets
+- Timer at `0x10001000`: 64-bit completed-cycle count at offsets
   `0x00`/`0x04`, 64-bit virtual microseconds at `0x08`/`0x0c`, and 64-bit
-  configured frequency in hertz at `0x10`/`0x14`. Each half is read with a
-  32-bit load.
+  configured frequency in hertz at `0x10`/`0x14`. A writable 64-bit comparison
+  value at `0x18`/`0x1c` raises the machine timer interrupt when the cycle count
+  reaches it. Each half uses a 32-bit access.
 - Read-only display description at `0x10002000`: width, height, stride, format,
   framebuffer base and palette base at consecutive 32-bit offsets, followed by
   a write-only frame-present notification at offset `0x18`.

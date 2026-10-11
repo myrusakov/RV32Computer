@@ -89,6 +89,7 @@ if(RISCV_GUEST_COMPILER)
     riscv32_add_guest(riscv32-blitter-demo blitter-demo guest/blitter_demo.c rv32i -DUSE_BLITTER=1)
     riscv32_add_guest(riscv32-input-demo input-demo guest/input_demo.c rv32i)
     riscv32_add_guest(riscv32-runtime-test runtime-test guest/runtime_test.c rv32i)
+    riscv32_add_guest(riscv32-timer-interrupt-demo timer-interrupt-demo guest/timer_interrupt_demo.c rv32i_zicsr)
 
     # This target is deliberately separate from the RV32I baseline. Its ELF
     # requires the emulator's explicit --enable-m option.
@@ -107,7 +108,7 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
     add_test(NAME riscv32-tests COMMAND riscv32-tests)
 
     if(TARGET riscv32-runtime-test)
-        add_dependencies(riscv32-tests riscv32-runtime-test riscv32-blitter-demo)
+        add_dependencies(riscv32-tests riscv32-runtime-test riscv32-blitter-demo riscv32-timer-interrupt-demo)
         add_test(
             NAME riscv32-runtime-test
             COMMAND riscv32-emulator
@@ -131,6 +132,19 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
             PASS_REGULAR_EXPRESSION "Commands[ ]+6"
             TIMEOUT 5
         )
+        add_test(
+            NAME riscv32-timer-interrupt-demo
+            COMMAND riscv32-emulator
+                ${CMAKE_CURRENT_BINARY_DIR}/guest/timer-interrupt-demo.elf
+                --mhz 10
+                --turbo
+                --max-instructions 1000000
+                --stats
+        )
+        set_tests_properties(riscv32-timer-interrupt-demo PROPERTIES
+            PASS_REGULAR_EXPRESSION "Timer interrupts OK"
+            TIMEOUT 5
+        )
     endif()
 endif()
 
@@ -150,6 +164,7 @@ if(CLANG_FORMAT_EXECUTABLE)
         guest/blitter_demo.c
         guest/input_demo.c
         guest/runtime_test.c
+        guest/timer_interrupt_demo.c
     )
 
     add_custom_target(riscv32-format
