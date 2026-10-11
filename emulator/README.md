@@ -20,6 +20,8 @@ Implemented in v0.1:
 - keyboard event queue and polled mouse state;
 - asynchronous rectangle fill, copy and transparent-copy blitter;
 - read-only asynchronous block storage backed by a host disk image;
+- a small guest-side read-only FAT32 driver with root-directory and cluster-chain
+  traversal;
 - unlimited or any positive integer MHz pacing mode;
 - instruction, cycle, memory, branch and MMIO counters;
 - per-instruction RV32I/RV32M and per-frame profiling with console and JSON
@@ -50,6 +52,7 @@ the shared run configurations in the next menu:
 - `Blitter accelerated`;
 - `Timer interrupts`;
 - `Block storage`;
+- `FAT32 demo`;
 - `Input RV32I`;
 - `Framebuffer RV32IM`.
 
@@ -137,6 +140,15 @@ first 512-byte sector into RAM and verifies its contents:
 ```powershell
 cmake --build build --target riscv32-block-storage-demo
 build/riscv32-emulator.exe build/guest/block-storage-demo.elf --disk build/guest/block-storage-test.img --mhz 10 --turbo --stats
+```
+
+The FAT32 demo mounts a generated 33 MiB FAT32 image, finds the 8.3 file
+`HEROES.TXT` in the root directory and reads its 1,300 bytes through a
+three-cluster FAT chain:
+
+```powershell
+cmake --build build --target riscv32-fat32-demo
+build/riscv32-emulator.exe build/guest/fat32-demo.elf --disk build/guest/fat32-test.img --mhz 10 --turbo --stats
 ```
 
 The blitter benchmark has CPU-only and accelerated builds generated from the
@@ -330,6 +342,24 @@ then polls the busy bit. The initial timing model transfers one byte per virtual
 CPU cycle, independently of instruction execution and the blitter. Statistics
 report started and completed reads, sectors, bytes, busy cycles and rejected
 requests. Storage completion does not raise an interrupt yet.
+
+### Guest FAT32 layer
+
+`guest/block_storage.c` wraps the MMIO register sequence as a sector-read
+function. `guest/fat32.c` builds a filesystem layer on top of it. The current
+read-only FAT32 subset:
+
+- mounts a FAT32 volume stored directly in the image, without an MBR partition
+  table;
+- validates the 512-byte boot sector and FAT32 cluster count;
+- traverses the root directory and matches 8.3 short names;
+- follows FAT cluster chains and copies a complete file into guest RAM;
+- rejects malformed chains and too-small destination buffers.
+
+Long file names, subdirectories, partition tables and writes are intentionally
+not implemented yet. `tools/create_fat32_test_image.cpp` generates the
+deterministic test image during the build; the approximately 33 MiB `.img` file
+lives only in the selected CMake build directory.
 
 ## Keyboard and mouse
 

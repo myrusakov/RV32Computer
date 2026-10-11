@@ -54,7 +54,20 @@ elseif(RISCV_CLANG AND RISCV_LLD)
 endif()
 
 if(RISCV_GUEST_COMPILER)
-    function(riscv32_add_guest target_name output_name source_file guest_isa)
+    function(riscv32_add_guest target_name output_name guest_isa)
+        cmake_parse_arguments(GUEST "" "" "SOURCES;OPTIONS" ${ARGN})
+        if(NOT GUEST_SOURCES)
+            message(FATAL_ERROR "riscv32_add_guest(${target_name}) requires SOURCES")
+        endif()
+        set(guest_source_paths)
+        foreach(source_file IN LISTS GUEST_SOURCES)
+            if(IS_ABSOLUTE "${source_file}")
+                list(APPEND guest_source_paths "${source_file}")
+            else()
+                list(APPEND guest_source_paths "${CMAKE_CURRENT_SOURCE_DIR}/${source_file}")
+            endif()
+        endforeach()
+
         set(output_path ${CMAKE_CURRENT_BINARY_DIR}/guest/${output_name}.elf)
         set(temp_path ${CMAKE_CURRENT_BINARY_DIR}/guest/tmp/${output_name})
         add_custom_command(
@@ -70,35 +83,57 @@ if(RISCV_GUEST_COMPILER)
                 ${RISCV32_GUEST_OPTIMIZATION}
                 -ffreestanding -fno-pic -fno-pie -nostdlib
                 -ffunction-sections -fdata-sections
-                ${ARGN}
+                ${GUEST_OPTIONS}
                 -Wl,--gc-sections -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/guest/${output_name}.map
                 -T ${CMAKE_CURRENT_SOURCE_DIR}/guest/linker.ld
                 ${CMAKE_CURRENT_SOURCE_DIR}/guest/start.S
                 ${CMAKE_CURRENT_SOURCE_DIR}/guest/runtime.S
-                ${CMAKE_CURRENT_SOURCE_DIR}/${source_file}
+                ${guest_source_paths}
                 -o ${output_path}
-            DEPENDS guest/linker.ld guest/start.S guest/runtime.S ${source_file}
+            DEPENDS guest/linker.ld guest/start.S guest/runtime.S ${guest_source_paths}
             VERBATIM
         )
         add_custom_target(${target_name} DEPENDS ${output_path})
     endfunction()
 
-    riscv32_add_guest(riscv32-hello hello guest/main.c rv32i)
-    riscv32_add_guest(riscv32-framebuffer-demo framebuffer-demo guest/framebuffer_demo.c rv32i)
-    riscv32_add_guest(riscv32-blitter-demo-cpu blitter-demo-cpu guest/blitter_demo.c rv32i)
-    riscv32_add_guest(riscv32-blitter-demo blitter-demo guest/blitter_demo.c rv32i -DUSE_BLITTER=1)
-    riscv32_add_guest(riscv32-input-demo input-demo guest/input_demo.c rv32i)
-    riscv32_add_guest(riscv32-runtime-test runtime-test guest/runtime_test.c rv32i)
-    riscv32_add_guest(riscv32-timer-interrupt-demo timer-interrupt-demo guest/timer_interrupt_demo.c rv32i_zicsr)
-    riscv32_add_guest(riscv32-block-storage-demo block-storage-demo guest/block_storage_demo.c rv32i)
+    riscv32_add_guest(riscv32-hello hello rv32i SOURCES guest/main.c)
+    riscv32_add_guest(riscv32-framebuffer-demo framebuffer-demo rv32i SOURCES guest/framebuffer_demo.c)
+    riscv32_add_guest(riscv32-blitter-demo-cpu blitter-demo-cpu rv32i SOURCES guest/blitter_demo.c)
+    riscv32_add_guest(riscv32-blitter-demo blitter-demo rv32i SOURCES guest/blitter_demo.c OPTIONS -DUSE_BLITTER=1)
+    riscv32_add_guest(riscv32-input-demo input-demo rv32i SOURCES guest/input_demo.c)
+    riscv32_add_guest(riscv32-runtime-test runtime-test rv32i SOURCES guest/runtime_test.c)
+    riscv32_add_guest(riscv32-timer-interrupt-demo timer-interrupt-demo rv32i_zicsr
+        SOURCES guest/timer_interrupt_demo.c)
+    riscv32_add_guest(riscv32-block-storage-demo block-storage-demo rv32i
+        SOURCES guest/block_storage_demo.c guest/block_storage.c)
 
     set(RISCV32_BLOCK_STORAGE_TEST_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/guest/block-storage-test.img)
     file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/guest)
     file(WRITE ${RISCV32_BLOCK_STORAGE_TEST_IMAGE} "RV32 block storage test sector")
 
+    add_executable(riscv32-fat32-image-builder EXCLUDE_FROM_ALL
+        tools/create_fat32_test_image.cpp
+    )
+    target_compile_features(riscv32-fat32-image-builder PRIVATE cxx_std_17)
+    riscv32_enable_warnings(riscv32-fat32-image-builder)
+
+    set(RISCV32_FAT32_TEST_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/guest/fat32-test.img)
+    add_custom_command(
+        OUTPUT ${RISCV32_FAT32_TEST_IMAGE}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/guest
+        COMMAND $<TARGET_FILE:riscv32-fat32-image-builder> ${RISCV32_FAT32_TEST_IMAGE}
+        DEPENDS riscv32-fat32-image-builder tools/create_fat32_test_image.cpp
+        VERBATIM
+    )
+    add_custom_target(riscv32-fat32-test-image DEPENDS ${RISCV32_FAT32_TEST_IMAGE})
+
+    riscv32_add_guest(riscv32-fat32-demo fat32-demo rv32i
+        SOURCES guest/fat32_demo.c guest/fat32.c guest/block_storage.c)
+    add_dependencies(riscv32-fat32-demo riscv32-fat32-test-image)
+
     # This target is deliberately separate from the RV32I baseline. Its ELF
     # requires the emulator's explicit --enable-m option.
-    riscv32_add_guest(riscv32-framebuffer-demo-m framebuffer-demo-m guest/framebuffer_demo.c rv32im)
+    riscv32_add_guest(riscv32-framebuffer-demo-m framebuffer-demo-m rv32im SOURCES guest/framebuffer_demo.c)
 else()
     message(STATUS "RISC-V bare-metal GCC or Clang with LLD not found; the riscv32-hello target is unavailable")
 endif()
@@ -114,7 +149,7 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
 
     if(TARGET riscv32-runtime-test)
         add_dependencies(riscv32-tests riscv32-runtime-test riscv32-blitter-demo riscv32-timer-interrupt-demo
-            riscv32-block-storage-demo)
+            riscv32-block-storage-demo riscv32-fat32-demo)
         add_test(
             NAME riscv32-runtime-test
             COMMAND riscv32-emulator
@@ -164,6 +199,19 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
             PASS_REGULAR_EXPRESSION "Block storage read OK"
             TIMEOUT 5
         )
+        add_test(
+            NAME riscv32-fat32-demo
+            COMMAND riscv32-emulator
+                ${CMAKE_CURRENT_BINARY_DIR}/guest/fat32-demo.elf
+                --disk ${RISCV32_FAT32_TEST_IMAGE}
+                --mhz unlimited
+                --max-instructions 1000000
+                --stats
+        )
+        set_tests_properties(riscv32-fat32-demo PROPERTIES
+            PASS_REGULAR_EXPRESSION "FAT32 file read OK"
+            TIMEOUT 5
+        )
     endif()
 endif()
 
@@ -185,6 +233,12 @@ if(CLANG_FORMAT_EXECUTABLE)
         guest/runtime_test.c
         guest/timer_interrupt_demo.c
         guest/block_storage_demo.c
+        guest/block_storage.h
+        guest/block_storage.c
+        guest/fat32.h
+        guest/fat32.c
+        guest/fat32_demo.c
+        tools/create_fat32_test_image.cpp
     )
 
     add_custom_target(riscv32-format

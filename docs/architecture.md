@@ -13,6 +13,9 @@ current emulator contract.
   required machine CSRs, CSR read/modify/write instructions, `MRET` and `WFI`.
 - Bare-metal guest runtime implements compiler arithmetic helpers in RV32I
   software; optimized guest builds therefore remain valid for the base ISA.
+- Bare-metal guest software has a read-only FAT32 layer over the block-storage
+  MMIO contract. It currently supports a volume without an MBR, root-directory
+  8.3 lookup and multi-cluster file reads.
 - Optional RV32M support for comparison with software multiplication/division.
 
 ## Memory
