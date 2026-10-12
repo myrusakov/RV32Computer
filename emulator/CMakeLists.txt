@@ -171,19 +171,37 @@ if(RISCV_GUEST_COMPILER)
         if(IS_ABSOLUTE "${RISCV32_LIBSTDCXX}" AND EXISTS "${RISCV32_LIBSTDCXX}" AND
            EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/src/engine/image.cpp")
             set(FHEROES2_ENGINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/src/engine")
+            set(FHEROES2_IMAGE_BENCHMARK_SOURCES
+                guest/fheroes2_image_benchmark.cpp
+                guest/cpp_runtime.cpp
+                guest/heap.cpp
+                guest/newlib_stubs.cpp
+                ${FHEROES2_ENGINE_DIR}/image.cpp)
+            set(FHEROES2_IMAGE_BENCHMARK_OPTIONS
+                -std=c++17
+                -fno-builtin
+                -fno-rtti
+                -fno-threadsafe-statics
+                -fno-use-cxa-atexit
+                -Wl,--no-warn-rwx-segments)
+            set(FHEROES2_IMAGE_BENCHMARK_LIBRARIES
+                -Wl,--start-group -lstdc++ -lsupc++ -lm -lc -lgcc -lnosys -Wl,--end-group)
             riscv32_add_guest(riscv32-fheroes2-image-benchmark fheroes2-image-benchmark rv32i
                 HOSTED_CXX
                 COMPILER ${RISCV_GUEST_CXX_COMPILER}
                 LINKER_SCRIPT guest/ram_linker.ld
-                SOURCES
-                    guest/fheroes2_image_benchmark.cpp
-                    guest/cpp_runtime.cpp
-                    guest/heap.cpp
-                    guest/newlib_stubs.cpp
-                    ${FHEROES2_ENGINE_DIR}/image.cpp
+                SOURCES ${FHEROES2_IMAGE_BENCHMARK_SOURCES}
                 INCLUDE_DIRECTORIES ${FHEROES2_ENGINE_DIR}
-                OPTIONS -std=c++17 -fno-builtin -fno-rtti -fno-threadsafe-statics -fno-use-cxa-atexit -Wl,--no-warn-rwx-segments
-                LIBRARIES -Wl,--start-group -lstdc++ -lsupc++ -lm -lc -lgcc -lnosys -Wl,--end-group)
+                OPTIONS ${FHEROES2_IMAGE_BENCHMARK_OPTIONS}
+                LIBRARIES ${FHEROES2_IMAGE_BENCHMARK_LIBRARIES})
+            riscv32_add_guest(riscv32-fheroes2-image-benchmark-blitter fheroes2-image-benchmark-blitter rv32i
+                HOSTED_CXX
+                COMPILER ${RISCV_GUEST_CXX_COMPILER}
+                LINKER_SCRIPT guest/ram_linker.ld
+                SOURCES ${FHEROES2_IMAGE_BENCHMARK_SOURCES}
+                INCLUDE_DIRECTORIES ${FHEROES2_ENGINE_DIR}
+                OPTIONS ${FHEROES2_IMAGE_BENCHMARK_OPTIONS} -DUSE_BLITTER_FRAME_COPY=1
+                LIBRARIES ${FHEROES2_IMAGE_BENCHMARK_LIBRARIES})
         else()
             message(STATUS "RISC-V libstdc++ or fheroes2 source not found; the image benchmark target is unavailable")
         endif()
@@ -352,7 +370,7 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
     endif()
 
     if(TARGET riscv32-fheroes2-image-benchmark)
-        add_dependencies(riscv32-tests riscv32-fheroes2-image-benchmark)
+        add_dependencies(riscv32-tests riscv32-fheroes2-image-benchmark riscv32-fheroes2-image-benchmark-blitter)
         add_test(
             NAME riscv32-fheroes2-image-benchmark
             COMMAND riscv32-emulator
@@ -362,7 +380,19 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
                 --stats
         )
         set_tests_properties(riscv32-fheroes2-image-benchmark PROPERTIES
-            PASS_REGULAR_EXPRESSION "fheroes2 image benchmark OK"
+            PASS_REGULAR_EXPRESSION "fheroes2 image benchmark CPU OK"
+            TIMEOUT 30
+        )
+        add_test(
+            NAME riscv32-fheroes2-image-benchmark-blitter
+            COMMAND riscv32-emulator
+                ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2-image-benchmark-blitter.elf
+                --mhz unlimited
+                --max-instructions 200000000
+                --stats
+        )
+        set_tests_properties(riscv32-fheroes2-image-benchmark-blitter PROPERTIES
+            PASS_REGULAR_EXPRESSION "fheroes2 image benchmark blitter OK"
             TIMEOUT 30
         )
     endif()

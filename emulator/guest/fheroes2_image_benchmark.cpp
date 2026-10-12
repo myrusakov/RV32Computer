@@ -17,6 +17,17 @@ namespace
 constexpr uint32_t frameCount = 4U;
 constexpr int32_t spriteWidth = 64;
 constexpr int32_t spriteHeight = 64;
+constexpr uintptr_t blitterBase = 0x10005000U;
+constexpr uintptr_t blitterSource = blitterBase;
+constexpr uintptr_t blitterDestination = blitterBase + 4U;
+constexpr uintptr_t blitterSourceStride = blitterBase + 8U;
+constexpr uintptr_t blitterDestinationStride = blitterBase + 12U;
+constexpr uintptr_t blitterWidth = blitterBase + 16U;
+constexpr uintptr_t blitterHeight = blitterBase + 20U;
+constexpr uintptr_t blitterCommand = blitterBase + 32U;
+constexpr uintptr_t blitterStatus = blitterBase + 36U;
+constexpr uint32_t blitterCommandCopy = 2U;
+constexpr uint32_t blitterStatusBusy = 1U;
 
 volatile uint32_t& mmio32(const uintptr_t address)
 {
@@ -106,6 +117,21 @@ RISCV32_PROFILE_BOUNDARY void copyToFramebuffer(const fheroes2::Image& screen)
     const uintptr_t framebufferBase = mmio32(0x10002010U);
     const uint8_t* source = screen.image();
 
+#if defined(USE_BLITTER_FRAME_COPY)
+    while ((mmio32(blitterStatus) & blitterStatusBusy) != 0U)
+    {
+    }
+    mmio32(blitterSource) = reinterpret_cast<uintptr_t>(source);
+    mmio32(blitterDestination) = framebufferBase;
+    mmio32(blitterSourceStride) = static_cast<uint32_t>(screen.width());
+    mmio32(blitterDestinationStride) = stride;
+    mmio32(blitterWidth) = static_cast<uint32_t>(screen.width());
+    mmio32(blitterHeight) = static_cast<uint32_t>(screen.height());
+    mmio32(blitterCommand) = blitterCommandCopy;
+    while ((mmio32(blitterStatus) & blitterStatusBusy) != 0U)
+    {
+    }
+#else
     for (int32_t y = 0; y < screen.height(); ++y)
     {
         volatile uint8_t* destination =
@@ -115,6 +141,7 @@ RISCV32_PROFILE_BOUNDARY void copyToFramebuffer(const fheroes2::Image& screen)
             destination[x] = *source++;
         }
     }
+#endif
 }
 } // namespace
 
@@ -159,6 +186,10 @@ int main()
         return 1;
     }
 
-    uartPuts("fheroes2 image benchmark OK\n");
+#if defined(USE_BLITTER_FRAME_COPY)
+    uartPuts("fheroes2 image benchmark blitter OK\n");
+#else
+    uartPuts("fheroes2 image benchmark CPU OK\n");
+#endif
     return 0;
 }

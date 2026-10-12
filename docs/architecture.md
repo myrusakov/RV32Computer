@@ -26,7 +26,9 @@ current emulator contract.
   compiles the real fheroes2 `image.cpp`, including `std::vector` and the
   original CPU `Blit` path. The emulator can attribute retired instructions to
   sized ELF function symbols, which identifies rendering hot spots without
-  changing guest code.
+  changing guest code. A comparison build offloads only the final
+  RAM-to-framebuffer copy to the existing MMIO blitter while keeping the real
+  fheroes2 `Blit` implementation on the CPU.
 - Bare-metal guest software has a read-only FAT32 layer over the block-storage
   MMIO contract. It currently supports a volume without an MBR, root-directory
   8.3 lookup and multi-cluster file reads.

@@ -51,6 +51,7 @@ the shared run configurations in the next menu:
 - `Hello RV32I`;
 - `C++ runtime`;
 - `fheroes2 image benchmark`;
+- `fheroes2 image benchmark blitter`;
 - `Framebuffer RV32I`;
 - `Blitter CPU baseline`;
 - `Blitter accelerated`;
@@ -145,9 +146,25 @@ cmake-build-release/riscv32-emulator.exe `
   --mhz 10 --turbo --stats --profile --profile-top 20 --window
 ```
 
-This is a CPU rendering baseline. It does not call the emulator blitter yet,
-so later platform integration can compare unchanged fheroes2 rendering with an
-accelerated backend.
+The baseline copies each completed 640 x 480 image to the framebuffer with
+RV32I loads, stores and loop instructions. A second target keeps the original
+CPU `fheroes2::Blit` calls but offloads only that final full-frame copy to the
+MMIO blitter:
+
+```powershell
+cmake --build cmake-build-release `
+  --target riscv32-fheroes2-image-benchmark riscv32-fheroes2-image-benchmark-blitter
+cmake-build-release/riscv32-emulator.exe `
+  cmake-build-release/guest/fheroes2-image-benchmark-blitter.elf `
+  --mhz 10 --turbo --stats --profile --profile-top 20 --window
+```
+
+The accelerated guest writes the source and destination addresses, strides,
+width and height to the blitter registers, starts a normal copy command and
+polls the busy bit before presenting the frame. The scene and final image
+checksum remain identical to the CPU baseline. This isolates the value of a
+simple RAM-to-framebuffer blitter without pretending that it already supports
+the fheroes2 transform layer.
 
 ## Guest example
 
