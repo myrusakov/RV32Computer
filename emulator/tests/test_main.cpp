@@ -1,4 +1,5 @@
 #include "riscv32/elf_loader.h"
+#include "riscv32/function_profiler.h"
 #include "riscv32/machine.h"
 
 #include <cstdint>
@@ -815,6 +816,81 @@ std::vector<uint8_t> makeElf(const std::vector<uint8_t>& program, const uint32_t
     return elf;
 }
 
+std::vector<uint8_t> makeElfWithSymbols(const std::vector<uint8_t>& program)
+{
+    constexpr uint32_t sectionHeaderSize = 40U;
+    constexpr uint32_t symbolEntrySize = 16U;
+    std::vector<uint8_t> elf = makeElf(program, static_cast<uint32_t>(program.size()));
+
+    const uint32_t stringTableOffset = static_cast<uint32_t>(elf.size());
+    const std::string stringTable{"\0first\0_ZN8fheroes24BlitEv\0", 27U};
+    elf.insert(elf.end(), stringTable.begin(), stringTable.end());
+    while (elf.size() % 4U != 0U)
+    {
+        elf.push_back(0U);
+    }
+
+    const uint32_t symbolTableOffset = static_cast<uint32_t>(elf.size());
+    elf.resize(elf.size() + symbolEntrySize * 3U, 0U);
+    put32(elf, symbolTableOffset + symbolEntrySize, 1U);
+    put32(elf, symbolTableOffset + symbolEntrySize + 4U, 0U);
+    put32(elf, symbolTableOffset + symbolEntrySize + 8U, 8U);
+    elf[symbolTableOffset + symbolEntrySize + 12U] = 0x12U;
+    put16(elf, symbolTableOffset + symbolEntrySize + 14U, 1U);
+    put32(elf, symbolTableOffset + symbolEntrySize * 2U, 7U);
+    put32(elf, symbolTableOffset + symbolEntrySize * 2U + 4U, 8U);
+    put32(elf, symbolTableOffset + symbolEntrySize * 2U + 8U, 4U);
+    elf[symbolTableOffset + symbolEntrySize * 2U + 12U] = 0x12U;
+    put16(elf, symbolTableOffset + symbolEntrySize * 2U + 14U, 1U);
+
+    const uint32_t sectionHeaderOffset = static_cast<uint32_t>(elf.size());
+    elf.resize(elf.size() + sectionHeaderSize * 3U, 0U);
+    const uint32_t stringSection = sectionHeaderOffset + sectionHeaderSize;
+    put32(elf, stringSection + 4U, 3U);
+    put32(elf, stringSection + 16U, stringTableOffset);
+    put32(elf, stringSection + 20U, static_cast<uint32_t>(stringTable.size()));
+    const uint32_t symbolSection = sectionHeaderOffset + sectionHeaderSize * 2U;
+    put32(elf, symbolSection + 4U, 2U);
+    put32(elf, symbolSection + 16U, symbolTableOffset);
+    put32(elf, symbolSection + 20U, symbolEntrySize * 3U);
+    put32(elf, symbolSection + 24U, 1U);
+    put32(elf, symbolSection + 36U, symbolEntrySize);
+
+    put32(elf, 32U, sectionHeaderOffset);
+    put16(elf, 46U, sectionHeaderSize);
+    put16(elf, 48U, 3U);
+    return elf;
+}
+
+void testElfSymbolsAndFunctionProfiler()
+{
+    riscv32::Machine machine(4096);
+    const std::vector<uint8_t> program = words({encodeI(1, 0, 0, 1), encodeI(1, 1, 0, 1), 0x00100073U});
+    const riscv32::ElfLoadResult result = riscv32::loadElf(makeElfWithSymbols(program), machine);
+    CHECK(result.success);
+    CHECK(result.functionSymbols.size() == 2U);
+    CHECK(result.functionSymbols[0].name == "first");
+    CHECK(result.functionSymbols[0].address == 0U);
+    CHECK(result.functionSymbols[0].size == 8U);
+    CHECK(result.functionSymbols[1].name == "_ZN8fheroes24BlitEv");
+    CHECK(riscv32::functionDisplayName(result.functionSymbols[1].name) == "fheroes2::Blit");
+    CHECK(riscv32::functionDisplayName("_Znwj") == "operator new");
+
+    riscv32::FunctionProfiler profiler(result.functionSymbols);
+    profiler.record(0U);
+    profiler.record(4U);
+    profiler.record(8U);
+    profiler.record(12U);
+    CHECK(profiler.symbolCount() == 2U);
+    CHECK(profiler.sampledInstructions() == 4U);
+    CHECK(profiler.attributedInstructions() == 3U);
+    CHECK(profiler.unattributedInstructions() == 1U);
+    const std::vector<riscv32::FunctionProfileEntry> hottest = profiler.hottest(1U);
+    CHECK(hottest.size() == 1U);
+    CHECK(hottest[0].symbol.name == "first");
+    CHECK(hottest[0].instructions == 2U);
+}
+
 void testElfAndUartIntegration()
 {
     const std::vector<uint8_t> program =
@@ -832,6 +908,7 @@ void testElfAndUartIntegration()
     {
     }
     CHECK(machine.stopReason() == riscv32::StopReason::ebreak);
+    CHECK(machine.lastInstructionAddress() == program.size() - 4U);
     CHECK(output == "OK\n");
     CHECK(machine.statistics().mmioWrites == 3U);
     CHECK(machine.debugRead32(static_cast<uint32_t>(program.size())) == 0U);
@@ -913,6 +990,7 @@ int main()
     testBlockStorageInterrupt();
     testInputController();
     testElfAndUartIntegration();
+    testElfSymbolsAndFunctionProfiler();
     testStackDiagnostics();
     testFaults();
 

@@ -105,11 +105,10 @@ cmake --build build --target riscv32-cpp-runtime-test
 build/riscv32-emulator.exe build/guest/cpp-runtime-test.elf --mhz 10 --turbo --stats
 ```
 
-The currently detected Windows LLVM installation can compile freestanding
-RISC-V C++, but does not contain RISC-V libc++ headers or libraries. Therefore
-containers such as `std::vector` and `std::string` are not faked by this project.
-A real RV32 bare-metal C++ standard library/toolchain is still required before
-fheroes2 sources that depend on the STL can be linked.
+The Windows LLVM installation can compile freestanding RISC-V C++, but does
+not contain RISC-V libc++ headers or libraries. The project-local xPack
+toolchain described below provides the real Newlib and libstdc++ target
+libraries needed by fheroes2 sources that use the STL.
 
 ## RISC-V C++ toolchain and fheroes2 image benchmark
 
@@ -143,7 +142,7 @@ cmake --preset release
 cmake --build cmake-build-release --target riscv32-fheroes2-image-benchmark
 cmake-build-release/riscv32-emulator.exe `
   cmake-build-release/guest/fheroes2-image-benchmark.elf `
-  --mhz 10 --turbo --stats --window
+  --mhz 10 --turbo --stats --profile --profile-top 20 --window
 ```
 
 This is a CPU rendering baseline. It does not call the emulator blitter yet,
@@ -266,6 +265,8 @@ riscv32-emulator <program.elf>
   [--disk FILE]
   [--window]
   [--turbo]
+  [--profile]
+  [--profile-top N]
 ```
 
 `N` is any positive integer frequency in MHz, for example `1`, `10` or `50`.
@@ -282,6 +283,22 @@ The JSON option can be used with or without console statistics:
 
 ```powershell
 build/riscv32-emulator.exe build/guest/hello.elf --mhz unlimited --stats --stats-json hello-stats.json
+```
+
+`--profile` attributes every retired instruction to the sized function symbol
+whose ELF address range contains that instruction. It prints the 20 hottest
+functions by default; `--profile-top N` both enables profiling and changes that
+limit. Instructions in startup assembly, linker gaps or symbols without a size
+are reported as unattributed. C++ names are shortened to readable namespace and
+function names in the table, while JSON schema 9 stores both the readable name
+and the original ELF symbol. Optimized inline functions are naturally charged
+to the containing compiled function because they have no independent address
+range.
+
+```powershell
+build/riscv32-emulator.exe build/guest/fheroes2-image-benchmark.elf `
+  --mhz unlimited --stats --profile --profile-top 30 `
+  --stats-json fheroes2-profile.json
 ```
 
 When a guest writes the display-present register, the emulator records a

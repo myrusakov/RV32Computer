@@ -16,6 +16,7 @@ set_property(CACHE RISCV32_GUEST_OPTIMIZATION PROPERTY STRINGS -O0 -Og -O1 -O2 -
 
 add_library(riscv32-core
     src/elf_loader.cpp
+    src/function_profiler.cpp
     src/machine.cpp
 )
 target_include_directories(riscv32-core PUBLIC include)
@@ -371,10 +372,12 @@ find_program(CLANG_FORMAT_EXECUTABLE NAMES clang-format)
 if(CLANG_FORMAT_EXECUTABLE)
     set(RISCV32_FORMAT_FILES
         include/riscv32/elf_loader.h
+        include/riscv32/function_profiler.h
         include/riscv32/display_window.h
         include/riscv32/machine.h
         src/display_window.cpp
         src/elf_loader.cpp
+        src/function_profiler.cpp
         src/machine.cpp
         src/main.cpp
         tests/test_main.cpp

@@ -264,6 +264,7 @@ class Machine
     void addMouseWheel(int32_t steps);
 
     uint32_t programCounter() const;
+    uint32_t lastInstructionAddress() const;
     void setProgramCounter(uint32_t value);
     uint32_t registerValue(std::size_t index) const;
     void setRegister(std::size_t index, uint32_t value);
@@ -311,6 +312,7 @@ class Machine
 
     std::array<uint32_t, 32> _registers{};
     uint32_t _pc = ROM_BASE;
+    uint32_t _lastInstructionAddress = ROM_BASE;
     std::array<uint8_t, ROM_SIZE> _rom{};
     std::vector<uint8_t> _ram;
     std::array<uint8_t, PALETTE_SIZE> _palette{};

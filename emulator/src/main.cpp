@@ -1,5 +1,6 @@
 #include "riscv32/display_window.h"
 #include "riscv32/elf_loader.h"
+#include "riscv32/function_profiler.h"
 #include "riscv32/machine.h"
 
 #include <algorithm>
@@ -11,6 +12,7 @@
 #include <iostream>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -75,6 +77,8 @@ struct Options
     bool printStats = false;
     bool turbo = false;
     bool showWindow = false;
+    bool profile = false;
+    std::size_t profileTop = 20U;
     std::string statsJsonPath;
     std::string framebufferDumpPath;
     std::string diskImagePath;
@@ -85,7 +89,7 @@ void printUsage(const char* executable)
     std::cerr << "Usage: " << executable
               << " <program.elf> [--mhz N|unlimited] [--ram-mib N] [--max-instructions N] [--enable-m] [--stats]"
                  " [--max-frames N] [--stats-json FILE] [--framebuffer-dump FILE] [--disk FILE] [--window]"
-                 " [--turbo]\n";
+                 " [--turbo] [--profile] [--profile-top N]\n";
 }
 
 bool parseUnsigned(const std::string& text, uint64_t& value)
@@ -127,6 +131,21 @@ bool parseOptions(const int argc, char** argv, Options& options)
         else if (argument == "--window")
         {
             options.showWindow = true;
+        }
+        else if (argument == "--profile")
+        {
+            options.profile = true;
+        }
+        else if (argument == "--profile-top" && i + 1 < argc)
+        {
+            uint64_t profileTop = 0;
+            if (!parseUnsigned(argv[++i], profileTop) || profileTop == 0U ||
+                profileTop > std::numeric_limits<std::size_t>::max())
+            {
+                return false;
+            }
+            options.profile = true;
+            options.profileTop = static_cast<std::size_t>(profileTop);
         }
         else if (argument == "--stats-json" && i + 1 < argc)
         {
@@ -511,8 +530,75 @@ void printStatistics(const riscv32::Machine& machine, const Options& options, co
     output << std::defaultfloat;
 }
 
+std::string shortenName(const std::string& name, const std::size_t maximumLength)
+{
+    if (name.size() <= maximumLength)
+    {
+        return name;
+    }
+    if (maximumLength <= 3U)
+    {
+        return name.substr(0U, maximumLength);
+    }
+    return name.substr(0U, maximumLength - 3U) + "...";
+}
+
+void printFunctionProfile(const riscv32::FunctionProfiler& profiler, const std::size_t limit)
+{
+    constexpr int functionWidth = 50;
+    constexpr int addressWidth = 12;
+    constexpr int countWidth = 16;
+    constexpr int percentWidth = 11;
+    const std::vector<riscv32::FunctionProfileEntry> entries = profiler.hottest(limit);
+
+    std::ostream& output = std::cout;
+    printSection(output, "Function profile");
+    printMetric(output, "ELF function symbols", profiler.symbolCount());
+    printMetric(output, "Sampled instructions", profiler.sampledInstructions());
+    printMetric(output, "Attributed instructions", profiler.attributedInstructions());
+    output << std::fixed << std::setprecision(2);
+    printMetric(output, "Attributed percent",
+                100.0 * ratio(profiler.attributedInstructions(), profiler.sampledInstructions()));
+    output << std::defaultfloat << '\n';
+    output << "  " << std::left << std::setw(functionWidth) << "Function" << std::setw(addressWidth) << "Address"
+           << std::right << std::setw(countWidth) << "Instructions" << std::setw(percentWidth) << "Percent" << '\n'
+           << "  " << std::string(functionWidth + addressWidth + countWidth + percentWidth, '-') << '\n';
+
+    uint64_t listedInstructions = 0U;
+    for (const riscv32::FunctionProfileEntry& entry : entries)
+    {
+        listedInstructions += entry.instructions;
+        const std::string name = shortenName(riscv32::functionDisplayName(entry.symbol.name), functionWidth - 1U);
+        output << "  " << std::left << std::setw(functionWidth) << name << "0x" << std::right << std::hex
+               << std::setfill('0') << std::setw(8) << entry.symbol.address << std::dec << std::setfill(' ')
+               << std::setw(countWidth) << entry.instructions << std::fixed << std::setprecision(2)
+               << std::setw(percentWidth - 1) << 100.0 * ratio(entry.instructions, profiler.sampledInstructions())
+               << "%\n"
+               << std::defaultfloat;
+    }
+
+    const uint64_t otherInstructions = profiler.attributedInstructions() - listedInstructions;
+    if (otherInstructions != 0U)
+    {
+        output << "  " << std::left << std::setw(functionWidth) << "Other functions" << std::setw(addressWidth) << "-"
+               << std::right << std::setw(countWidth) << otherInstructions << std::fixed << std::setprecision(2)
+               << std::setw(percentWidth - 1) << 100.0 * ratio(otherInstructions, profiler.sampledInstructions())
+               << "%\n"
+               << std::defaultfloat;
+    }
+    if (profiler.unattributedInstructions() != 0U)
+    {
+        output << "  " << std::left << std::setw(functionWidth) << "Unattributed" << std::setw(addressWidth) << "-"
+               << std::right << std::setw(countWidth) << profiler.unattributedInstructions() << std::fixed
+               << std::setprecision(2) << std::setw(percentWidth - 1)
+               << 100.0 * ratio(profiler.unattributedInstructions(), profiler.sampledInstructions()) << "%\n"
+               << std::defaultfloat;
+    }
+}
+
 bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machine, const Options& options,
-                         const double wallSeconds, const char* stopReason, std::string& error)
+                         const riscv32::FunctionProfiler* profiler, const double wallSeconds, const char* stopReason,
+                         std::string& error)
 {
     std::ofstream output(path, std::ios::out | std::ios::trunc);
     if (!output)
@@ -524,7 +610,7 @@ bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machin
     const riscv32::Statistics& stats = machine.statistics();
     const SampleSummary frameInstructions = summarizeSamples(stats.frameInstructions);
     const SampleSummary frameCycles = summarizeSamples(stats.frameCycles);
-    output << std::setprecision(17) << "{\n  \"schema_version\": 8,\n  \"program\": ";
+    output << std::setprecision(17) << "{\n  \"schema_version\": 9,\n  \"program\": ";
     writeJsonString(output, options.elfPath);
     output << ",\n  \"configuration\": {\n    \"clock_hz\": " << options.clockHz
            << ",\n    \"ram_bytes\": " << options.ramSize << ",\n    \"disk_image\": ";
@@ -549,6 +635,8 @@ bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machin
     output << ",\n    \"m_extension\": " << (options.enableM ? "true" : "false")
            << ",\n    \"turbo\": " << (options.turbo ? "true" : "false")
            << ",\n    \"window\": " << (options.showWindow ? "true" : "false")
+           << ",\n    \"function_profile\": " << (options.profile ? "true" : "false")
+           << ",\n    \"profile_top\": " << options.profileTop
            << ",\n    \"realtime_pacing\": " << (options.clockHz != 0U && !options.turbo ? "true" : "false")
            << "\n  },\n  \"stop\": {\n    \"reason\": ";
     writeJsonString(output, stopReason);
@@ -637,7 +725,40 @@ bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machin
         output << "    \"" << riscv32::instructionKindName(kind) << "\": " << stats.instructionCounts[i]
                << (i + 1U == stats.instructionCounts.size() ? "\n" : ",\n");
     }
-    output << "  }\n}\n";
+    output << "  },\n  \"function_profile\": ";
+    if (profiler == nullptr)
+    {
+        output << "null\n";
+    }
+    else
+    {
+        const std::vector<riscv32::FunctionProfileEntry> entries = profiler->hottest(options.profileTop);
+        uint64_t listedInstructions = 0U;
+        output << "{\n    \"symbol_count\": " << profiler->symbolCount()
+               << ",\n    \"sampled_instructions\": " << profiler->sampledInstructions()
+               << ",\n    \"attributed_instructions\": " << profiler->attributedInstructions()
+               << ",\n    \"unattributed_instructions\": " << profiler->unattributedInstructions()
+               << ",\n    \"functions\": [";
+        for (std::size_t i = 0; i < entries.size(); ++i)
+        {
+            const riscv32::FunctionProfileEntry& entry = entries[i];
+            listedInstructions += entry.instructions;
+            output << (i == 0U ? "\n" : ",\n") << "      {\"name\": ";
+            writeJsonString(output, riscv32::functionDisplayName(entry.symbol.name));
+            output << ", \"symbol\": ";
+            writeJsonString(output, entry.symbol.name);
+            output << ", \"address\": " << entry.symbol.address << ", \"size\": " << entry.symbol.size
+                   << ", \"instructions\": " << entry.instructions
+                   << ", \"ratio\": " << ratio(entry.instructions, profiler->sampledInstructions()) << '}';
+        }
+        if (!entries.empty())
+        {
+            output << '\n';
+        }
+        output << "    ],\n    \"other_function_instructions\": "
+               << profiler->attributedInstructions() - listedInstructions << "\n  }\n";
+    }
+    output << "}\n";
 
     if (!output)
     {
@@ -748,11 +869,22 @@ int main(const int argc, char** argv)
         machine.mountStorageImage(std::move(diskImage));
     }
 
-    const riscv32::ElfLoadResult loadResult = riscv32::loadElfFile(options.elfPath, machine);
+    riscv32::ElfLoadResult loadResult = riscv32::loadElfFile(options.elfPath, machine);
     if (!loadResult.success)
     {
         std::cerr << "ELF load failed: " << loadResult.error << '\n';
         return 2;
+    }
+
+    std::optional<riscv32::FunctionProfiler> functionProfiler;
+    if (options.profile)
+    {
+        functionProfiler.emplace(std::move(loadResult.functionSymbols));
+        if (functionProfiler->symbolCount() == 0U)
+        {
+            std::cerr << "Function profiling requested, but the ELF file has no sized function symbols\n";
+            return 2;
+        }
     }
 
     riscv32::DisplayWindow displayWindow;
@@ -778,8 +910,18 @@ int main(const int argc, char** argv)
     uint64_t lastWindowUpdateCycle = machine.statistics().cycles;
     uint64_t lastPacingCycle = machine.statistics().cycles;
     while (!stoppedByWindow && executed < options.maxInstructions &&
-           machine.statistics().framesPresented < options.maxFrames && machine.step())
+           machine.statistics().framesPresented < options.maxFrames)
     {
+        const uint64_t instructionsBeforeStep = machine.statistics().instructions;
+        const bool keepRunning = machine.step();
+        if (functionProfiler.has_value() && machine.statistics().instructions != instructionsBeforeStep)
+        {
+            functionProfiler->record(machine.lastInstructionAddress());
+        }
+        if (!keepRunning)
+        {
+            break;
+        }
         ++executed;
         const uint64_t currentCycle = machine.statistics().cycles;
         const bool framePresented = machine.statistics().framesPresented != displayedFrames;
@@ -827,11 +969,17 @@ int main(const int argc, char** argv)
     {
         printStatistics(machine, options, elapsed, effectiveStopReason);
     }
+    if (functionProfiler.has_value())
+    {
+        printFunctionProfile(*functionProfiler, options.profileTop);
+    }
 
     if (!options.statsJsonPath.empty())
     {
         std::string error;
-        if (!writeStatisticsJson(options.statsJsonPath, machine, options, elapsed, effectiveStopReason, error))
+        if (!writeStatisticsJson(options.statsJsonPath, machine, options,
+                                 functionProfiler.has_value() ? &*functionProfiler : nullptr, elapsed,
+                                 effectiveStopReason, error))
         {
             std::cerr << error << '\n';
             return 4;

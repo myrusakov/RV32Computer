@@ -24,7 +24,9 @@ current emulator contract.
   toolchain dependency for fheroes2. The emulator build can use an external
   RV32I/ILP32 Newlib and libstdc++ toolchain; the first integration benchmark
   compiles the real fheroes2 `image.cpp`, including `std::vector` and the
-  original CPU `Blit` path.
+  original CPU `Blit` path. The emulator can attribute retired instructions to
+  sized ELF function symbols, which identifies rendering hot spots without
+  changing guest code.
 - Bare-metal guest software has a read-only FAT32 layer over the block-storage
   MMIO contract. It currently supports a volume without an MBR, root-directory
   8.3 lookup and multi-cluster file reads.

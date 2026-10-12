@@ -2,6 +2,7 @@
 
 #include "riscv32/machine.h"
 
+#include <algorithm>
 #include <fstream>
 #include <iterator>
 
@@ -34,6 +35,126 @@ riscv32::ElfLoadResult errorResult(const std::string& message)
     result.error = message;
     return result;
 }
+
+bool rangeIsInside(const std::vector<uint8_t>& image, const uint32_t offset, const uint32_t size)
+{
+    return static_cast<uint64_t>(offset) + size <= static_cast<uint64_t>(image.size());
+}
+
+bool readString(const std::vector<uint8_t>& image, const uint32_t tableOffset, const uint32_t tableSize,
+                const uint32_t nameOffset, std::string& value)
+{
+    if (nameOffset >= tableSize || !rangeIsInside(image, tableOffset, tableSize))
+    {
+        return false;
+    }
+
+    const std::size_t begin = static_cast<std::size_t>(tableOffset) + nameOffset;
+    const std::size_t end = static_cast<std::size_t>(tableOffset) + tableSize;
+    const auto terminator = std::find(image.begin() + begin, image.begin() + end, 0U);
+    if (terminator == image.begin() + end)
+    {
+        return false;
+    }
+    value.assign(image.begin() + begin, terminator);
+    return true;
+}
+
+bool readFunctionSymbols(const std::vector<uint8_t>& image, const uint32_t sectionHeaderOffset,
+                         const uint16_t sectionHeaderEntrySize, const uint16_t sectionHeaderCount,
+                         std::vector<riscv32::ElfFunctionSymbol>& symbols, std::string& error)
+{
+    constexpr std::size_t sectionHeaderSize = 40U;
+    constexpr std::size_t symbolEntrySize = 16U;
+    constexpr uint32_t symbolTableSection = 2U;
+    constexpr uint32_t dynamicSymbolTableSection = 11U;
+    constexpr uint8_t functionSymbol = 2U;
+
+    if (sectionHeaderCount == 0U)
+    {
+        return true;
+    }
+    if (sectionHeaderOffset == 0U || sectionHeaderEntrySize < sectionHeaderSize ||
+        static_cast<uint64_t>(sectionHeaderOffset) +
+                static_cast<uint64_t>(sectionHeaderEntrySize) * sectionHeaderCount >
+            static_cast<uint64_t>(image.size()))
+    {
+        error = "Invalid ELF section header table";
+        return false;
+    }
+
+    for (uint16_t sectionIndex = 0; sectionIndex < sectionHeaderCount; ++sectionIndex)
+    {
+        const std::size_t sectionOffset =
+            sectionHeaderOffset + static_cast<std::size_t>(sectionIndex) * sectionHeaderEntrySize;
+        uint32_t sectionType = 0;
+        uint32_t tableOffset = 0;
+        uint32_t tableSize = 0;
+        uint32_t stringTableIndex = 0;
+        uint32_t entrySize = 0;
+        if (!read32(image, sectionOffset + 4U, sectionType) || !read32(image, sectionOffset + 16U, tableOffset) ||
+            !read32(image, sectionOffset + 20U, tableSize) || !read32(image, sectionOffset + 24U, stringTableIndex) ||
+            !read32(image, sectionOffset + 36U, entrySize))
+        {
+            error = "Truncated ELF section header";
+            return false;
+        }
+        if (sectionType != symbolTableSection && sectionType != dynamicSymbolTableSection)
+        {
+            continue;
+        }
+        if (entrySize < symbolEntrySize || tableSize % entrySize != 0U ||
+            !rangeIsInside(image, tableOffset, tableSize) || stringTableIndex >= sectionHeaderCount)
+        {
+            error = "Invalid ELF symbol table";
+            return false;
+        }
+
+        const std::size_t stringSectionOffset =
+            sectionHeaderOffset + static_cast<std::size_t>(stringTableIndex) * sectionHeaderEntrySize;
+        uint32_t stringTableOffset = 0;
+        uint32_t stringTableSize = 0;
+        if (!read32(image, stringSectionOffset + 16U, stringTableOffset) ||
+            !read32(image, stringSectionOffset + 20U, stringTableSize) ||
+            !rangeIsInside(image, stringTableOffset, stringTableSize))
+        {
+            error = "Invalid ELF symbol string table";
+            return false;
+        }
+
+        for (uint32_t offset = 0; offset < tableSize; offset += entrySize)
+        {
+            const std::size_t symbolOffset = static_cast<std::size_t>(tableOffset) + offset;
+            uint32_t nameOffset = 0;
+            uint32_t address = 0;
+            uint32_t size = 0;
+            uint16_t symbolSectionIndex = 0;
+            if (!read32(image, symbolOffset, nameOffset) || !read32(image, symbolOffset + 4U, address) ||
+                !read32(image, symbolOffset + 8U, size) || !read16(image, symbolOffset + 14U, symbolSectionIndex))
+            {
+                error = "Truncated ELF symbol";
+                return false;
+            }
+            const uint8_t symbolType = image[symbolOffset + 12U] & 0x0fU;
+            if (symbolType != functionSymbol || symbolSectionIndex == 0U || nameOffset == 0U)
+            {
+                continue;
+            }
+
+            std::string name;
+            if (!readString(image, stringTableOffset, stringTableSize, nameOffset, name))
+            {
+                error = "Invalid ELF symbol name";
+                return false;
+            }
+            if (!name.empty())
+            {
+                symbols.push_back({address, size, std::move(name)});
+            }
+        }
+    }
+    return true;
+}
 } // namespace
 
 namespace riscv32
@@ -62,12 +183,17 @@ ElfLoadResult loadElf(const std::vector<uint8_t>& image, Machine& machine)
     uint32_t version = 0;
     uint32_t entryPoint = 0;
     uint32_t programHeaderOffset = 0;
+    uint32_t sectionHeaderOffset = 0;
     uint16_t headerSize = 0;
     uint16_t programHeaderEntrySize = 0;
     uint16_t programHeaderCount = 0;
+    uint16_t sectionHeaderEntrySize = 0;
+    uint16_t sectionHeaderCount = 0;
     if (!read16(image, 16, type) || !read16(image, 18, machineType) || !read32(image, 20, version) ||
-        !read32(image, 24, entryPoint) || !read32(image, 28, programHeaderOffset) || !read16(image, 40, headerSize) ||
-        !read16(image, 42, programHeaderEntrySize) || !read16(image, 44, programHeaderCount))
+        !read32(image, 24, entryPoint) || !read32(image, 28, programHeaderOffset) ||
+        !read32(image, 32, sectionHeaderOffset) || !read16(image, 40, headerSize) ||
+        !read16(image, 42, programHeaderEntrySize) || !read16(image, 44, programHeaderCount) ||
+        !read16(image, 46, sectionHeaderEntrySize) || !read16(image, 48, sectionHeaderCount))
     {
         return errorResult("Truncated ELF32 header");
     }
@@ -133,6 +259,13 @@ ElfLoadResult loadElf(const std::vector<uint8_t>& image, Machine& machine)
     if (result.loadedSegments == 0U)
     {
         return errorResult("ELF file has no loadable segments");
+    }
+
+    if (!readFunctionSymbols(image, sectionHeaderOffset, sectionHeaderEntrySize, sectionHeaderCount,
+                             result.functionSymbols, result.error))
+    {
+        result.loadedSegments = 0U;
+        return result;
     }
 
     machine.reset(entryPoint);

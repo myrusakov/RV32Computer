@@ -6,6 +6,14 @@
 
 namespace
 {
+#if defined(__GNUC__) && !defined(__clang__)
+#define RISCV32_PROFILE_BOUNDARY __attribute__((noinline, noclone))
+#elif defined(__clang__)
+#define RISCV32_PROFILE_BOUNDARY __attribute__((noinline))
+#else
+#define RISCV32_PROFILE_BOUNDARY
+#endif
+
 constexpr uint32_t frameCount = 4U;
 constexpr int32_t spriteWidth = 64;
 constexpr int32_t spriteHeight = 64;
@@ -77,7 +85,7 @@ std::vector<fheroes2::Point> makeSpritePositions()
     return positions;
 }
 
-uint32_t checksum(const uint8_t* data, const size_t size)
+RISCV32_PROFILE_BOUNDARY uint32_t checksum(const uint8_t* data, const size_t size)
 {
     uint32_t value = 0U;
     for (size_t i = 0U; i < size; ++i)
@@ -92,7 +100,7 @@ uint32_t checksum(const uint8_t* data, const size_t size)
     return value;
 }
 
-void copyToFramebuffer(const fheroes2::Image& screen)
+RISCV32_PROFILE_BOUNDARY void copyToFramebuffer(const fheroes2::Image& screen)
 {
     const uint32_t stride = mmio32(0x10002008U);
     const uintptr_t framebufferBase = mmio32(0x10002010U);

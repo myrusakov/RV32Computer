@@ -66,6 +66,7 @@ void Machine::reset(const uint32_t entryPoint)
 {
     _registers.fill(0);
     _pc = entryPoint;
+    _lastInstructionAddress = entryPoint;
     _statistics = {};
     _keyboardQueueHead = 0;
     _keyboardQueueSize = 0;
@@ -246,6 +247,11 @@ void Machine::addMouseWheel(const int32_t steps)
 uint32_t Machine::programCounter() const
 {
     return _pc;
+}
+
+uint32_t Machine::lastInstructionAddress() const
+{
+    return _lastInstructionAddress;
 }
 
 void Machine::setProgramCounter(const uint32_t value)
@@ -1495,6 +1501,7 @@ bool Machine::step()
     }
 
     const uint32_t instructionPc = _pc;
+    _lastInstructionAddress = instructionPc;
     const uint32_t opcode = instruction & 0x7fU;
     const uint32_t rd = (instruction >> 7U) & 0x1fU;
     const uint32_t funct3 = (instruction >> 12U) & 0x7U;
