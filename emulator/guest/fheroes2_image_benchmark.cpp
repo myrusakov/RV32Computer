@@ -27,8 +27,11 @@ constexpr uintptr_t blitterHeight = blitterBase + 20U;
 constexpr uintptr_t blitterColor = blitterBase + 24U;
 constexpr uintptr_t blitterCommand = blitterBase + 32U;
 constexpr uintptr_t blitterStatus = blitterBase + 36U;
+constexpr uintptr_t blitterTransformSource = blitterBase + 40U;
+constexpr uintptr_t blitterTransformStride = blitterBase + 44U;
 constexpr uint32_t blitterCommandFill = 1U;
 constexpr uint32_t blitterCommandCopy = 2U;
+constexpr uint32_t blitterCommandCopyTransform = 4U;
 constexpr uint32_t blitterStatusBusy = 1U;
 
 volatile uint32_t& mmio32(const uintptr_t address)
@@ -136,6 +139,26 @@ RISCV32_PROFILE_BOUNDARY void fillScreen(fheroes2::Image& screen, const uint8_t 
 #endif
 }
 
+RISCV32_PROFILE_BOUNDARY void drawSprite(const fheroes2::Image& sprite, fheroes2::Image& screen, const int32_t x,
+                                         const int32_t y)
+{
+#if defined(USE_BLITTER_TRANSFORM_COPY)
+    waitForBlitter();
+    mmio32(blitterSource) = reinterpret_cast<uintptr_t>(sprite.image());
+    mmio32(blitterDestination) = reinterpret_cast<uintptr_t>(screen.image() + y * screen.width() + x);
+    mmio32(blitterSourceStride) = static_cast<uint32_t>(sprite.width());
+    mmio32(blitterDestinationStride) = static_cast<uint32_t>(screen.width());
+    mmio32(blitterWidth) = static_cast<uint32_t>(sprite.width());
+    mmio32(blitterHeight) = static_cast<uint32_t>(sprite.height());
+    mmio32(blitterTransformSource) = reinterpret_cast<uintptr_t>(sprite.transform());
+    mmio32(blitterTransformStride) = static_cast<uint32_t>(sprite.width());
+    mmio32(blitterCommand) = blitterCommandCopyTransform;
+    waitForBlitter();
+#else
+    fheroes2::Blit(sprite, screen, x, y, false);
+#endif
+}
+
 RISCV32_PROFILE_BOUNDARY void copyToFramebuffer(const fheroes2::Image& screen)
 {
     const uint32_t stride = mmio32(0x10002008U);
@@ -191,7 +214,7 @@ int main()
         fillScreen(screen, static_cast<uint8_t>(4U + frame));
         for (const fheroes2::Point& position : positions)
         {
-            fheroes2::Blit(sprite, screen, position.x + static_cast<int32_t>(frame), position.y, false);
+            drawSprite(sprite, screen, position.x + static_cast<int32_t>(frame), position.y);
         }
 
         copyToFramebuffer(screen);
@@ -207,7 +230,9 @@ int main()
         return 1;
     }
 
-#if defined(USE_BLITTER_SCREEN_FILL)
+#if defined(USE_BLITTER_TRANSFORM_COPY)
+    uartPuts("fheroes2 image benchmark transform blitter OK\n");
+#elif defined(USE_BLITTER_SCREEN_FILL)
     uartPuts("fheroes2 image benchmark blitter fill and copy OK\n");
 #elif defined(USE_BLITTER_FRAME_COPY)
     uartPuts("fheroes2 image benchmark blitter OK\n");

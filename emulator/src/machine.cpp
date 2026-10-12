@@ -95,11 +95,13 @@ void Machine::reset(const uint32_t entryPoint)
     _blitterHeight = 0;
     _blitterColor = 0;
     _blitterTransparentColor = 0;
+    _blitterTransformSource = 0;
+    _blitterTransformStride = 0;
     _blitterActiveCommand = 0;
     _blitterX = 0;
     _blitterY = 0;
     _blitterSourceLatch = 0;
-    _blitterCopyWritePhase = false;
+    _blitterPhase = 0;
     _blitterBusy = false;
     _storageSector = 0;
     _storageDestination = 0;
@@ -600,7 +602,7 @@ bool Machine::startBlitter(const uint32_t command)
         return fail("Blitter command issued while busy");
     }
     if (command != BLITTER_COMMAND_FILL && command != BLITTER_COMMAND_COPY &&
-        command != BLITTER_COMMAND_COPY_TRANSPARENT)
+        command != BLITTER_COMMAND_COPY_TRANSPARENT && command != BLITTER_COMMAND_COPY_TRANSFORM)
     {
         return fail("Unknown blitter command " + hexValue(command));
     }
@@ -613,12 +615,17 @@ bool Machine::startBlitter(const uint32_t command)
     {
         return fail("Invalid blitter source rectangle");
     }
+    if (command == BLITTER_COMMAND_COPY_TRANSFORM &&
+        !validBlitterRectangle(_blitterTransformSource, _blitterTransformStride, _blitterWidth, _blitterHeight, false))
+    {
+        return fail("Invalid blitter transform rectangle");
+    }
 
     _blitterActiveCommand = command;
     _blitterX = 0U;
     _blitterY = 0U;
     _blitterSourceLatch = 0U;
-    _blitterCopyWritePhase = false;
+    _blitterPhase = 0U;
     _blitterBusy = true;
     ++_statistics.blitterCommands;
     _statistics.blitterPixelsRequested += static_cast<uint64_t>(_blitterWidth) * _blitterHeight;
@@ -630,9 +637,13 @@ bool Machine::startBlitter(const uint32_t command)
     {
         ++_statistics.blitterCopyCommands;
     }
-    else
+    else if (command == BLITTER_COMMAND_COPY_TRANSPARENT)
     {
         ++_statistics.blitterTransparentCopyCommands;
+    }
+    else
+    {
+        ++_statistics.blitterTransformCopyCommands;
     }
     return true;
 }
@@ -651,7 +662,7 @@ void Machine::advanceBlitterPixel()
     {
         _blitterBusy = false;
         _blitterActiveCommand = 0U;
-        _blitterCopyWritePhase = false;
+        _blitterPhase = 0U;
     }
 }
 
@@ -675,14 +686,39 @@ void Machine::tickBlitter()
         return;
     }
 
-    if (!_blitterCopyWritePhase)
+    if (_blitterActiveCommand == BLITTER_COMMAND_COPY_TRANSFORM && _blitterPhase == 0U)
+    {
+        const uint32_t transform =
+            static_cast<uint32_t>(static_cast<uint64_t>(_blitterTransformSource) +
+                                  static_cast<uint64_t>(_blitterY) * _blitterTransformStride + _blitterX);
+        const uint8_t transformValue = readBlitterByte(transform);
+        ++_statistics.blitterBytesRead;
+        if (transformValue == 1U)
+        {
+            ++_statistics.blitterPixelsSkipped;
+            advanceBlitterPixel();
+            return;
+        }
+        if (transformValue != 0U)
+        {
+            _blitterBusy = false;
+            _blitterActiveCommand = 0U;
+            _blitterPhase = 0U;
+            fail("Unsupported blitter transform value " + hexValue(transformValue));
+            return;
+        }
+        _blitterPhase = 1U;
+        return;
+    }
+
+    if (_blitterPhase == 0U || (_blitterActiveCommand == BLITTER_COMMAND_COPY_TRANSFORM && _blitterPhase == 1U))
     {
         const uint32_t source =
             static_cast<uint32_t>(static_cast<uint64_t>(_blitterSource) +
                                   static_cast<uint64_t>(_blitterY) * _blitterSourceStride + _blitterX);
         _blitterSourceLatch = readBlitterByte(source);
         ++_statistics.blitterBytesRead;
-        _blitterCopyWritePhase = true;
+        ++_blitterPhase;
         return;
     }
 
@@ -696,7 +732,7 @@ void Machine::tickBlitter()
         ++_statistics.blitterPixelsWritten;
         ++_statistics.blitterBytesWritten;
     }
-    _blitterCopyWritePhase = false;
+    _blitterPhase = 0U;
     advanceBlitterPixel();
 }
 
@@ -1071,6 +1107,12 @@ bool Machine::readMemory(const uint32_t address, const unsigned width, uint32_t&
         case BLITTER_STATUS:
             value = _blitterBusy ? BLITTER_STATUS_BUSY : 0U;
             break;
+        case BLITTER_TRANSFORM_SOURCE:
+            value = _blitterTransformSource;
+            break;
+        case BLITTER_TRANSFORM_STRIDE:
+            value = _blitterTransformStride;
+            break;
         default:
             return fail("Read from unknown blitter register " + hexValue(address));
         }
@@ -1314,6 +1356,12 @@ bool Machine::writeMemory(const uint32_t address, const unsigned width, const ui
             return true;
         case BLITTER_TRANSPARENT_COLOR:
             _blitterTransparentColor = static_cast<uint8_t>(value);
+            return true;
+        case BLITTER_TRANSFORM_SOURCE:
+            _blitterTransformSource = value;
+            return true;
+        case BLITTER_TRANSFORM_STRIDE:
+            _blitterTransformStride = value;
             return true;
         case BLITTER_COMMAND:
             return startBlitter(value);

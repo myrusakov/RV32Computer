@@ -561,6 +561,73 @@ void testBlitter()
     CHECK(copyStats.blitterBytesWritten == 2U);
     CHECK(copyStats.blitterCyclesBusy == 8U);
     CHECK(copyStats.framebufferWrites == 2U);
+
+    riscv32::Machine transformCopy(4096);
+    loadAndReset(transformCopy,
+                 words({encodeS(0, 2, 1, 2), encodeS(4, 3, 1, 2), encodeS(8, 4, 1, 2), encodeS(12, 5, 1, 2),
+                        encodeS(16, 6, 1, 2), encodeS(20, 7, 1, 2), encodeS(40, 8, 1, 2), encodeS(44, 9, 1, 2),
+                        encodeS(32, 10, 1, 2), encodeI(0, 0, 0, 0), encodeI(0, 0, 0, 0), encodeI(0, 0, 0, 0),
+                        encodeI(0, 0, 0, 0), encodeI(0, 0, 0, 0), encodeI(0, 0, 0, 0), encodeI(0, 0, 0, 0),
+                        encodeI(36, 1, 2, 11, 0x03)}));
+    const std::vector<uint8_t> transformSource = {10U, 20U, 30U, 40U};
+    const std::vector<uint8_t> transformLayer = {0U, 1U, 1U, 0U};
+    CHECK(transformCopy.loadImage(riscv32::RAM_BASE, transformSource));
+    CHECK(transformCopy.loadImage(riscv32::RAM_BASE + 16U, transformLayer));
+    transformCopy.setRegister(1, riscv32::BLITTER_BASE);
+    transformCopy.setRegister(2, riscv32::RAM_BASE);
+    transformCopy.setRegister(3, riscv32::FRAMEBUFFER_BASE + 200U);
+    transformCopy.setRegister(4, 2U);
+    transformCopy.setRegister(5, 2U);
+    transformCopy.setRegister(6, 2U);
+    transformCopy.setRegister(7, 2U);
+    transformCopy.setRegister(8, riscv32::RAM_BASE + 16U);
+    transformCopy.setRegister(9, 2U);
+    transformCopy.setRegister(10, riscv32::BLITTER_COMMAND_COPY_TRANSFORM);
+
+    for (int i = 0; i < 17; ++i)
+    {
+        CHECK(transformCopy.step());
+    }
+
+    CHECK(transformCopy.registerValue(11) == 0U);
+    CHECK(transformCopy.framebuffer()[200] == 10U);
+    CHECK(transformCopy.framebuffer()[201] == 0U);
+    CHECK(transformCopy.framebuffer()[202] == 0U);
+    CHECK(transformCopy.framebuffer()[203] == 40U);
+
+    const riscv32::Statistics& transformStats = transformCopy.statistics();
+    CHECK(transformStats.blitterCommands == 1U);
+    CHECK(transformStats.blitterTransformCopyCommands == 1U);
+    CHECK(transformStats.blitterPixelsRequested == 4U);
+    CHECK(transformStats.blitterPixelsWritten == 2U);
+    CHECK(transformStats.blitterPixelsSkipped == 2U);
+    CHECK(transformStats.blitterBytesRead == 6U);
+    CHECK(transformStats.blitterBytesWritten == 2U);
+    CHECK(transformStats.blitterCyclesBusy == 8U);
+    CHECK(transformStats.framebufferWrites == 2U);
+
+    riscv32::Machine unsupportedTransform(4096);
+    loadAndReset(unsupportedTransform, words({encodeS(0, 2, 1, 2), encodeS(4, 3, 1, 2), encodeS(8, 4, 1, 2),
+                                              encodeS(12, 5, 1, 2), encodeS(16, 6, 1, 2), encodeS(20, 7, 1, 2),
+                                              encodeS(40, 8, 1, 2), encodeS(44, 9, 1, 2), encodeS(32, 10, 1, 2)}));
+    CHECK(unsupportedTransform.loadImage(riscv32::RAM_BASE, std::vector<uint8_t>{10U}));
+    CHECK(unsupportedTransform.loadImage(riscv32::RAM_BASE + 16U, std::vector<uint8_t>{2U}));
+    unsupportedTransform.setRegister(1, riscv32::BLITTER_BASE);
+    unsupportedTransform.setRegister(2, riscv32::RAM_BASE);
+    unsupportedTransform.setRegister(3, riscv32::FRAMEBUFFER_BASE + 300U);
+    unsupportedTransform.setRegister(4, 1U);
+    unsupportedTransform.setRegister(5, 1U);
+    unsupportedTransform.setRegister(6, 1U);
+    unsupportedTransform.setRegister(7, 1U);
+    unsupportedTransform.setRegister(8, riscv32::RAM_BASE + 16U);
+    unsupportedTransform.setRegister(9, 1U);
+    unsupportedTransform.setRegister(10, riscv32::BLITTER_COMMAND_COPY_TRANSFORM);
+    for (int i = 0; i < 9; ++i)
+    {
+        CHECK(unsupportedTransform.step());
+    }
+    CHECK(!unsupportedTransform.step());
+    CHECK(unsupportedTransform.error().find("Unsupported blitter transform value") != std::string::npos);
 }
 
 void testBlockStorage()

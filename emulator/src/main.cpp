@@ -445,6 +445,7 @@ void printStatistics(const riscv32::Machine& machine, const Options& options, co
         printMetric(output, "Fill commands", stats.blitterFillCommands);
         printMetric(output, "Copy commands", stats.blitterCopyCommands);
         printMetric(output, "Transparent copy commands", stats.blitterTransparentCopyCommands);
+        printMetric(output, "Transform copy commands", stats.blitterTransformCopyCommands);
         printMetric(output, "Pixels requested", stats.blitterPixelsRequested);
         printMetric(output, "Pixels written", stats.blitterPixelsWritten);
         printMetric(output, "Pixels skipped", stats.blitterPixelsSkipped);
@@ -690,6 +691,7 @@ bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machin
         << ",\n    \"fill_commands\": " << stats.blitterFillCommands
         << ",\n    \"copy_commands\": " << stats.blitterCopyCommands
         << ",\n    \"transparent_copy_commands\": " << stats.blitterTransparentCopyCommands
+        << ",\n    \"transform_copy_commands\": " << stats.blitterTransformCopyCommands
         << ",\n    \"pixels_requested\": " << stats.blitterPixelsRequested
         << ",\n    \"pixels_written\": " << stats.blitterPixelsWritten
         << ",\n    \"pixels_skipped\": " << stats.blitterPixelsSkipped

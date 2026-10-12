@@ -19,7 +19,7 @@ Implemented in v0.1:
   `MRET` and `WFI`;
 - 640 x 480, 8-bit indexed framebuffer with a 256-color palette;
 - keyboard event queue and polled mouse state;
-- asynchronous rectangle fill, copy and transparent-copy blitter;
+- asynchronous rectangle fill, copy, transparent-copy and fheroes2 transform-copy blitter;
 - read-only block storage backed by a host disk image, with comparable DMA and
   byte-wide PIO transfer modes;
 - a small guest-side read-only FAT32 driver with root-directory and cluster-chain
@@ -53,6 +53,7 @@ the shared run configurations in the next menu:
 - `fheroes2 image benchmark`;
 - `fheroes2 image benchmark blitter`;
 - `fheroes2 image benchmark blitter fill and copy`;
+- `fheroes2 image benchmark transform blitter`;
 - `Framebuffer RV32I`;
 - `Blitter CPU baseline`;
 - `Blitter accelerated`;
@@ -177,6 +178,20 @@ cmake --build cmake-build-release `
   --target riscv32-fheroes2-image-benchmark-blitter-fill-copy
 cmake-build-release/riscv32-emulator.exe `
   cmake-build-release/guest/fheroes2-image-benchmark-blitter-fill-copy.elf `
+  --mhz 10 --turbo --stats --profile --profile-top 20 --window
+```
+
+A fourth target replaces the benchmark's sprite draws with the transform-copy
+command as well. The command reads the real fheroes2 image and transform layers:
+transform value 0 copies the image pixel and value 1 skips it. Values 2 through
+15, which represent palette-based shadows and lighting, deliberately fault for
+now instead of silently producing a wrong image.
+
+```powershell
+cmake --build cmake-build-release `
+  --target riscv32-fheroes2-image-benchmark-transform-blitter
+cmake-build-release/riscv32-emulator.exe `
+  cmake-build-release/guest/fheroes2-image-benchmark-transform-blitter.elf `
   --mhz 10 --turbo --stats --profile --profile-top 20 --window
 ```
 
@@ -432,8 +447,10 @@ The asynchronous 8-bit indexed-color blitter uses 32-bit MMIO registers:
 | `0x10005014` | read/write | rectangle height in pixels |
 | `0x10005018` | read/write | fill palette index in bits 0-7 |
 | `0x1000501c` | read/write | transparent palette index in bits 0-7 |
-| `0x10005020` | write | command: 1 fill, 2 copy, 3 transparent copy |
+| `0x10005020` | write | command: 1 fill, 2 copy, 3 transparent copy, 4 transform copy |
 | `0x10005024` | read | status: bit 0 is busy |
+| `0x10005028` | read/write | transform-layer source byte address |
+| `0x1000502c` | read/write | transform-layer row stride in bytes |
 
 Sources may be in ROM, RAM or the framebuffer. Destinations may be in RAM or
 the framebuffer. Width and height must be nonzero, each stride must be at least
@@ -443,10 +460,12 @@ overlapping source and destination rectangles do not have `memmove` semantics.
 
 The initial timing model performs one fill byte per virtual CPU cycle. Copy and
 transparent copy take two cycles per pixel: one source read and one destination
-phase. A transparent pixel still needs its read phase but skips the write. The
-CPU continues executing while the blitter is busy, and the simple demo polls
-the status register. This models an independent byte-wide blitter port; future
-bus-contention measurements may refine the timing.
+phase. A transparent pixel still needs its read phase but skips the write.
+Transform copy takes one cycle to read every transform value. A value of 1 then
+skips the pixel; a value of 0 needs another source-read cycle and one write
+cycle. The CPU continues executing while the blitter is busy, and the simple
+demo polls the status register. This models an independent byte-wide blitter
+port; future bus-contention measurements may refine the timing.
 
 Statistics report command counts, requested/written/skipped pixels, transferred
 bytes, busy cycles and the percentage of CPU cycles during which the blitter

@@ -31,6 +31,9 @@ current emulator contract.
   fheroes2 `Blit` implementation on the CPU.
   A third comparison additionally uses the same blitter's fill command to
   clear the RAM-backed screen image, without extending the MMIO contract.
+  A fourth comparison offloads transform-layer sprite drawing for the common
+  fheroes2 transform values 0 (copy) and 1 (skip). Palette transformations
+  2 through 15 remain explicit faults until their hardware cost is measured.
 - Bare-metal guest software has a read-only FAT32 layer over the block-storage
   MMIO contract. It currently supports a volume without an MBR, root-directory
   8.3 lookup and multi-cluster file reads.
@@ -62,11 +65,13 @@ current emulator contract.
   stride and a total size of 307,200 bytes.
 - Input controller at `0x10004000`, containing a 64-entry USB HID keyboard
   event FIFO plus polled mouse coordinates, buttons, wheel and change sequence.
-- Asynchronous rectangle blitter at `0x10005000`, supporting fill, copy and
-  transparent copy. Sources may reside in ROM, RAM or the framebuffer;
-  destinations may reside in RAM or the framebuffer. The initial timing model
-  transfers one fill byte per cycle and uses separate read/write cycles for
-  copies while the CPU continues to run.
+- Asynchronous rectangle blitter at `0x10005000`, supporting fill, copy,
+  transparent copy and fheroes2 transform copy. Sources may reside in ROM, RAM
+  or the framebuffer; destinations may reside in RAM or the framebuffer. The
+  initial timing model transfers one fill byte per cycle, uses separate
+  read/write cycles for copies, and charges transform copy one transform read
+  plus a source read and destination write for each nontransparent pixel while
+  the CPU continues to run.
 - Read-only block storage controller at `0x10006000`. A host raw image models
   the future SD card. Command 1 is an experimental DMA path that transfers one
   byte per virtual cycle directly into RAM. Command 2 is the minimal hardware
