@@ -4,6 +4,14 @@
 extern "C" void* malloc(size_t size);
 extern "C" void free(void* pointer);
 
+// Normally supplied by the C++ startup objects. Bare-metal guests deliberately
+// link without those objects, but libstdc++ still uses this identity when it
+// registers destructors for its global objects.
+extern "C"
+{
+    void* __dso_handle = &__dso_handle;
+}
+
 namespace
 {
 [[noreturn]] void runtimeFailure(const char* message)

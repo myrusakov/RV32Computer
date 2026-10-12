@@ -1,8 +1,95 @@
 #include <cstddef>
 #include <cstdint>
+#if defined(RV32_ENABLE_FILESYSTEM)
+#include <cerrno>
+#include <fcntl.h>
+#endif
 #include <sys/stat.h>
 #include <sys/types.h>
 
+#if defined(RV32_ENABLE_FILESYSTEM)
+#include "filesystem.h"
+
+extern "C" int _open(const char* const path, const int flags, ...)
+{
+    if ((flags & O_ACCMODE) != O_RDONLY)
+    {
+        errno = EROFS;
+        return -1;
+    }
+
+    const int fileDescriptor = rv32_filesystem_open(path);
+    if (fileDescriptor < 0)
+    {
+        errno = ENOENT;
+    }
+    return fileDescriptor;
+}
+
+extern "C" int _close(const int file)
+{
+    if (rv32_filesystem_close(file) != 0)
+    {
+        errno = EBADF;
+        return -1;
+    }
+    return 0;
+}
+
+extern "C" int _fstat(const int file, struct stat* const status)
+{
+    if (status == nullptr)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    *status = {};
+
+    if (file == 1 || file == 2)
+    {
+        status->st_mode = S_IFCHR;
+        status->st_size = 0;
+        return 0;
+    }
+
+    uint32_t size = 0U;
+    if (rv32_filesystem_size(file, &size) != 0)
+    {
+        errno = EBADF;
+        return -1;
+    }
+    status->st_mode = S_IFREG;
+    status->st_size = static_cast<off_t>(size);
+    return 0;
+}
+
+extern "C" int _isatty(const int file)
+{
+    return file == 1 || file == 2;
+}
+
+extern "C" off_t _lseek(const int file, const off_t offset, const int origin)
+{
+    const int32_t position = rv32_filesystem_seek(file, static_cast<int32_t>(offset), origin);
+    if (position < 0)
+    {
+        errno = EINVAL;
+        return static_cast<off_t>(-1);
+    }
+    return static_cast<off_t>(position);
+}
+
+extern "C" ssize_t _read(const int file, void* const buffer, const size_t count)
+{
+    const int32_t bytesRead = rv32_filesystem_read(file, buffer, static_cast<uint32_t>(count));
+    if (bytesRead < 0)
+    {
+        errno = EIO;
+        return -1;
+    }
+    return static_cast<ssize_t>(bytesRead);
+}
+#else
 extern "C" int _close(int)
 {
     return -1;
@@ -32,6 +119,7 @@ extern "C" ssize_t _read(int, void*, size_t)
 {
     return -1;
 }
+#endif
 
 extern "C" ssize_t _write(const int file, const void* const buffer, const size_t count)
 {

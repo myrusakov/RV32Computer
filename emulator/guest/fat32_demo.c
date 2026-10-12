@@ -4,12 +4,15 @@
 
 #define UART_TX (*(volatile uint32_t*)0x10000000u)
 #define TEST_FILE_SIZE 1300u
+#define RANGE_OFFSET 400u
+#define RANGE_SIZE 700u
 
 static const char testFileName[11] = {'H', 'E', 'R', 'O', 'E', 'S', ' ', ' ', 'T', 'X', 'T'};
 static const char testPattern[] = "RV32 FAT32 multi-cluster file\n";
 
 static struct Fat32Volume volume;
 static uint8_t fileData[TEST_FILE_SIZE];
+static uint8_t rangeData[RANGE_SIZE];
 
 static void uart_puts(const char* text)
 {
@@ -20,12 +23,16 @@ static void uart_puts(const char* text)
     }
 }
 
-static int file_contents_match(void)
+static int contents_match(const uint8_t* const data, const uint32_t size, const uint32_t fileOffset)
 {
-    uint32_t patternIndex = 0u;
-    for (uint32_t i = 0u; i < TEST_FILE_SIZE; ++i)
+    uint32_t patternIndex = fileOffset;
+    while (patternIndex >= sizeof(testPattern) - 1u)
     {
-        if (fileData[i] != (uint8_t)testPattern[patternIndex])
+        patternIndex -= sizeof(testPattern) - 1u;
+    }
+    for (uint32_t i = 0u; i < size; ++i)
+    {
+        if (data[i] != (uint8_t)testPattern[patternIndex])
         {
             return 0;
         }
@@ -57,12 +64,36 @@ int main(void)
     }
 
     result = fat32_read_file(&volume, &file, fileData, sizeof(fileData));
-    if (result != FAT32_OK || !file_contents_match())
+    if (result != FAT32_OK || !contents_match(fileData, TEST_FILE_SIZE, 0u))
     {
         uart_puts("FAT32 file contents mismatch\n");
         return 1;
     }
 
-    uart_puts("FAT32 file read OK\n");
+    uint32_t bytesRead = 0u;
+    result = fat32_read_at(&volume, &file, RANGE_OFFSET, rangeData, sizeof(rangeData), &bytesRead);
+    if (result != FAT32_OK || bytesRead != sizeof(rangeData) ||
+        !contents_match(rangeData, sizeof(rangeData), RANGE_OFFSET))
+    {
+        uart_puts("FAT32 range read failed\n");
+        return 1;
+    }
+
+    result = fat32_open_path(&volume, "/data/test.agg", &file);
+    if (result != FAT32_OK || file.size <= 29u)
+    {
+        uart_puts("FAT32 path lookup failed\n");
+        return 1;
+    }
+
+    uint8_t aggHeader[2];
+    result = fat32_read_at(&volume, &file, 0u, aggHeader, sizeof(aggHeader), &bytesRead);
+    if (result != FAT32_OK || bytesRead != sizeof(aggHeader) || aggHeader[0] != 1u || aggHeader[1] != 0u)
+    {
+        uart_puts("FAT32 nested file read failed\n");
+        return 1;
+    }
+
+    uart_puts("FAT32 path and range read OK\n");
     return 0;
 }

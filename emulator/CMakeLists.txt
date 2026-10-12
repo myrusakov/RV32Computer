@@ -268,6 +268,28 @@ if(RISCV_GUEST_COMPILER)
         OPTIONS -DBLOCK_STORAGE_USE_PIO=1)
     add_dependencies(riscv32-fat32-pio-demo riscv32-fat32-test-image)
 
+    if(DEFINED FHEROES2_ENGINE_DIR)
+        riscv32_add_guest(riscv32-fheroes2-agg-file-test fheroes2-agg-file-test rv32i
+            HOSTED_CXX
+            COMPILER ${RISCV_GUEST_CXX_COMPILER}
+            LINKER_SCRIPT guest/ram_linker.ld
+            SOURCES
+                guest/fheroes2_agg_file_test.cpp
+                guest/fheroes2_logging_stubs.cpp
+                guest/cpp_runtime.cpp
+                guest/heap.cpp
+                guest/newlib_stubs.cpp
+                guest/filesystem.c
+                guest/fat32.c
+                guest/block_storage.c
+                ${FHEROES2_ENGINE_DIR}/agg_file.cpp
+                ${FHEROES2_ENGINE_DIR}/serialize.cpp
+            INCLUDE_DIRECTORIES ${FHEROES2_ENGINE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/guest
+            OPTIONS ${FHEROES2_IMAGE_BENCHMARK_OPTIONS} -DRV32_ENABLE_FILESYSTEM=1
+            LIBRARIES ${FHEROES2_IMAGE_BENCHMARK_LIBRARIES})
+        add_dependencies(riscv32-fheroes2-agg-file-test riscv32-fat32-test-image)
+    endif()
+
     # This target is deliberately separate from the RV32I baseline. Its ELF
     # requires the emulator's explicit --enable-m option.
     riscv32_add_guest(riscv32-framebuffer-demo-m framebuffer-demo-m rv32im SOURCES guest/framebuffer_demo.c)
@@ -360,7 +382,7 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
                 --stats
         )
         set_tests_properties(riscv32-fat32-demo PROPERTIES
-            PASS_REGULAR_EXPRESSION "FAT32 file read OK"
+            PASS_REGULAR_EXPRESSION "FAT32 path and range read OK"
             TIMEOUT 5
         )
         add_test(
@@ -373,7 +395,7 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
                 --stats
         )
         set_tests_properties(riscv32-fat32-pio-demo PROPERTIES
-            PASS_REGULAR_EXPRESSION "FAT32 file read OK"
+            PASS_REGULAR_EXPRESSION "FAT32 path and range read OK"
             TIMEOUT 5
         )
     endif()
@@ -391,6 +413,23 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
         set_tests_properties(riscv32-cpp-runtime-test PROPERTIES
             PASS_REGULAR_EXPRESSION "RV32I C\\+\\+ runtime OK"
             TIMEOUT 5
+        )
+    endif()
+
+    if(TARGET riscv32-fheroes2-agg-file-test)
+        add_dependencies(riscv32-tests riscv32-fheroes2-agg-file-test)
+        add_test(
+            NAME riscv32-fheroes2-agg-file-test
+            COMMAND riscv32-emulator
+                ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2-agg-file-test.elf
+                --disk ${RISCV32_FAT32_TEST_IMAGE}
+                --mhz unlimited
+                --max-instructions 20000000
+                --stats
+        )
+        set_tests_properties(riscv32-fheroes2-agg-file-test PROPERTIES
+            PASS_REGULAR_EXPRESSION "fheroes2 AGG FAT32 read OK"
+            TIMEOUT 15
         )
     endif()
 
@@ -473,6 +512,8 @@ if(CLANG_FORMAT_EXECUTABLE)
         guest/cpp_runtime.cpp
         guest/heap.cpp
         guest/fheroes2_image_benchmark.cpp
+        guest/fheroes2_agg_file_test.cpp
+        guest/fheroes2_logging_stubs.cpp
         guest/newlib_stubs.cpp
         guest/timer_interrupt_demo.c
         guest/block_storage_demo.c
@@ -482,6 +523,9 @@ if(CLANG_FORMAT_EXECUTABLE)
         guest/fat32.h
         guest/fat32.c
         guest/fat32_demo.c
+        guest/endian.h
+        guest/filesystem.h
+        guest/filesystem.c
         tools/create_fat32_test_image.cpp
     )
 

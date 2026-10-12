@@ -36,6 +36,9 @@ struct Fat32File
 
 enum Fat32Result fat32_mount(struct Fat32Volume* volume);
 enum Fat32Result fat32_open_root(struct Fat32Volume* volume, const char shortName[11], struct Fat32File* file);
+enum Fat32Result fat32_open_path(struct Fat32Volume* volume, const char* path, struct Fat32File* file);
+enum Fat32Result fat32_read_at(struct Fat32Volume* volume, const struct Fat32File* file, uint32_t offset,
+                               uint8_t* destination, uint32_t count, uint32_t* bytesRead);
 enum Fat32Result fat32_read_file(struct Fat32Volume* volume, const struct Fat32File* file, uint8_t* destination,
                                  uint32_t capacity);
 

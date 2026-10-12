@@ -193,6 +193,31 @@ extern "C" void* realloc(void* const pointer, const size_t size)
     return replacement;
 }
 
+struct _reent;
+
+// Newlib calls the reentrant allocation entry points internally (for example,
+// when fopen allocates a FILE object). Route them through the same allocator as
+// C++ so that two allocators cannot claim overlapping parts of the guest heap.
+extern "C" void* _malloc_r(struct _reent*, const size_t size)
+{
+    return malloc(size);
+}
+
+extern "C" void _free_r(struct _reent*, void* const pointer)
+{
+    free(pointer);
+}
+
+extern "C" void* _calloc_r(struct _reent*, const size_t count, const size_t size)
+{
+    return calloc(count, size);
+}
+
+extern "C" void* _realloc_r(struct _reent*, void* const pointer, const size_t size)
+{
+    return realloc(pointer, size);
+}
+
 extern "C" void* memcpy(void* const destination, const void* const source, const size_t size)
 {
     uint8_t* const output = (uint8_t*)destination;

@@ -22,8 +22,8 @@ Implemented in v0.1:
 - asynchronous rectangle fill, copy, transparent-copy and fheroes2 transform-copy blitter;
 - read-only block storage backed by a host disk image, with comparable DMA and
   byte-wide PIO transfer modes;
-- a small guest-side read-only FAT32 driver with root-directory and cluster-chain
-  traversal;
+- a small guest-side read-only FAT32 driver with 8.3 path, subdirectory,
+  cluster-chain and seekable Newlib file access;
 - unlimited or any positive integer MHz pacing mode;
 - instruction, cycle, memory, branch and MMIO counters;
 - per-instruction RV32I/RV32M and per-frame profiling with console and JSON
@@ -62,6 +62,7 @@ the shared run configurations in the next menu:
 - `Block storage interrupts`;
 - `FAT32 demo`;
 - `FAT32 PIO`;
+- `fheroes2 AGG FAT32`;
 - `Input RV32I`;
 - `Framebuffer RV32IM`.
 
@@ -275,15 +276,26 @@ build/riscv32-emulator.exe build/guest/block-storage-interrupt-demo.elf --disk b
 ```
 
 The FAT32 demo mounts a generated 33 MiB FAT32 image, finds the 8.3 file
-`HEROES.TXT` in the root directory and reads its 1,300 bytes through a
-three-cluster FAT chain. The DMA and PIO targets run exactly the same filesystem
-code and data workload:
+`HEROES.TXT` in the root directory, reads its 1,300 bytes through a three-cluster
+FAT chain, then tests a range crossing cluster boundaries and resolves
+`/DATA/TEST.AGG`. The DMA and PIO targets run exactly the same filesystem code
+and data workload:
 
 ```powershell
 cmake --build build --target riscv32-fat32-demo
 build/riscv32-emulator.exe build/guest/fat32-demo.elf --disk build/guest/fat32-test.img --mhz 10 --turbo --stats
 cmake --build build --target riscv32-fat32-pio-demo
 build/riscv32-emulator.exe build/guest/fat32-pio-demo.elf --disk build/guest/fat32-test.img --mhz 10 --turbo --stats
+```
+
+The C++ integration test mounts the same image and opens `/DATA/TEST.AGG`
+through Newlib `fopen`/`fread`/`fseek`. It then uses the unmodified
+`fheroes2::AGGFile` implementation to locate and read `MENU.ICN` from the
+synthetic archive:
+
+```powershell
+cmake --build build --target riscv32-fheroes2-agg-file-test
+build/riscv32-emulator.exe build/guest/fheroes2-agg-file-test.elf --disk build/guest/fat32-test.img --mhz 10 --turbo --stats
 ```
 
 The blitter benchmark has CPU-only and accelerated builds generated from the
@@ -539,14 +551,18 @@ subset:
 - mounts a FAT32 volume stored directly in the image, without an MBR partition
   table;
 - validates the 512-byte boot sector and FAT32 cluster count;
-- traverses the root directory and matches 8.3 short names;
-- follows FAT cluster chains and copies a complete file into guest RAM;
+- traverses nested directories and matches case-insensitive 8.3 path components;
+- follows FAT cluster chains and reads arbitrary byte ranges, including ranges
+  that cross sectors and clusters;
+- exposes eight read-only file descriptors through the Newlib calls used by
+  `fopen`, `fread`, `fseek`, `ftell` and `fclose`;
 - rejects malformed chains and too-small destination buffers.
 
-Long file names, subdirectories, partition tables and writes are intentionally
-not implemented yet. `tools/create_fat32_test_image.cpp` generates the
-deterministic test image during the build; the approximately 33 MiB `.img` file
-lives only in the selected CMake build directory.
+Long file names, directory enumeration, partition tables and writes are
+intentionally not implemented yet. `tools/create_fat32_test_image.cpp` generates
+the deterministic image and its synthetic `DATA/TEST.AGG` archive during the
+build; the approximately 33 MiB `.img` file lives only in the selected CMake
+build directory.
 
 ## Keyboard and mouse
 
