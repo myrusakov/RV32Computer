@@ -29,6 +29,8 @@ current emulator contract.
   changing guest code. A comparison build offloads only the final
   RAM-to-framebuffer copy to the existing MMIO blitter while keeping the real
   fheroes2 `Blit` implementation on the CPU.
+  A third comparison additionally uses the same blitter's fill command to
+  clear the RAM-backed screen image, without extending the MMIO contract.
 - Bare-metal guest software has a read-only FAT32 layer over the block-storage
   MMIO contract. It currently supports a volume without an MBR, root-directory
   8.3 lookup and multi-cluster file reads.

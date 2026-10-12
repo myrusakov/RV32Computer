@@ -24,8 +24,10 @@ constexpr uintptr_t blitterSourceStride = blitterBase + 8U;
 constexpr uintptr_t blitterDestinationStride = blitterBase + 12U;
 constexpr uintptr_t blitterWidth = blitterBase + 16U;
 constexpr uintptr_t blitterHeight = blitterBase + 20U;
+constexpr uintptr_t blitterColor = blitterBase + 24U;
 constexpr uintptr_t blitterCommand = blitterBase + 32U;
 constexpr uintptr_t blitterStatus = blitterBase + 36U;
+constexpr uint32_t blitterCommandFill = 1U;
 constexpr uint32_t blitterCommandCopy = 2U;
 constexpr uint32_t blitterStatusBusy = 1U;
 
@@ -111,6 +113,29 @@ RISCV32_PROFILE_BOUNDARY uint32_t checksum(const uint8_t* data, const size_t siz
     return value;
 }
 
+void waitForBlitter()
+{
+    while ((mmio32(blitterStatus) & blitterStatusBusy) != 0U)
+    {
+    }
+}
+
+RISCV32_PROFILE_BOUNDARY void fillScreen(fheroes2::Image& screen, const uint8_t color)
+{
+#if defined(USE_BLITTER_SCREEN_FILL)
+    waitForBlitter();
+    mmio32(blitterDestination) = reinterpret_cast<uintptr_t>(screen.image());
+    mmio32(blitterDestinationStride) = static_cast<uint32_t>(screen.width());
+    mmio32(blitterWidth) = static_cast<uint32_t>(screen.width());
+    mmio32(blitterHeight) = static_cast<uint32_t>(screen.height());
+    mmio32(blitterColor) = color;
+    mmio32(blitterCommand) = blitterCommandFill;
+    waitForBlitter();
+#else
+    screen.fill(color);
+#endif
+}
+
 RISCV32_PROFILE_BOUNDARY void copyToFramebuffer(const fheroes2::Image& screen)
 {
     const uint32_t stride = mmio32(0x10002008U);
@@ -118,9 +143,7 @@ RISCV32_PROFILE_BOUNDARY void copyToFramebuffer(const fheroes2::Image& screen)
     const uint8_t* source = screen.image();
 
 #if defined(USE_BLITTER_FRAME_COPY)
-    while ((mmio32(blitterStatus) & blitterStatusBusy) != 0U)
-    {
-    }
+    waitForBlitter();
     mmio32(blitterSource) = reinterpret_cast<uintptr_t>(source);
     mmio32(blitterDestination) = framebufferBase;
     mmio32(blitterSourceStride) = static_cast<uint32_t>(screen.width());
@@ -128,9 +151,7 @@ RISCV32_PROFILE_BOUNDARY void copyToFramebuffer(const fheroes2::Image& screen)
     mmio32(blitterWidth) = static_cast<uint32_t>(screen.width());
     mmio32(blitterHeight) = static_cast<uint32_t>(screen.height());
     mmio32(blitterCommand) = blitterCommandCopy;
-    while ((mmio32(blitterStatus) & blitterStatusBusy) != 0U)
-    {
-    }
+    waitForBlitter();
 #else
     for (int32_t y = 0; y < screen.height(); ++y)
     {
@@ -167,7 +188,7 @@ int main()
 
     for (uint32_t frame = 0U; frame < frameCount; ++frame)
     {
-        screen.fill(static_cast<uint8_t>(4U + frame));
+        fillScreen(screen, static_cast<uint8_t>(4U + frame));
         for (const fheroes2::Point& position : positions)
         {
             fheroes2::Blit(sprite, screen, position.x + static_cast<int32_t>(frame), position.y, false);
@@ -186,7 +207,9 @@ int main()
         return 1;
     }
 
-#if defined(USE_BLITTER_FRAME_COPY)
+#if defined(USE_BLITTER_SCREEN_FILL)
+    uartPuts("fheroes2 image benchmark blitter fill and copy OK\n");
+#elif defined(USE_BLITTER_FRAME_COPY)
     uartPuts("fheroes2 image benchmark blitter OK\n");
 #else
     uartPuts("fheroes2 image benchmark CPU OK\n");

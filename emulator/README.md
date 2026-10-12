@@ -52,6 +52,7 @@ the shared run configurations in the next menu:
 - `C++ runtime`;
 - `fheroes2 image benchmark`;
 - `fheroes2 image benchmark blitter`;
+- `fheroes2 image benchmark blitter fill and copy`;
 - `Framebuffer RV32I`;
 - `Blitter CPU baseline`;
 - `Blitter accelerated`;
@@ -165,6 +166,19 @@ polls the busy bit before presenting the frame. The scene and final image
 checksum remain identical to the CPU baseline. This isolates the value of a
 simple RAM-to-framebuffer blitter without pretending that it already supports
 the fheroes2 transform layer.
+
+A third target also replaces the full-screen `Image::fill` with the existing
+blitter fill command. It still runs every real `fheroes2::Blit` call on the
+CPU, so the three targets separate the cost of CPU rendering, final frame copy
+and background fill:
+
+```powershell
+cmake --build cmake-build-release `
+  --target riscv32-fheroes2-image-benchmark-blitter-fill-copy
+cmake-build-release/riscv32-emulator.exe `
+  cmake-build-release/guest/fheroes2-image-benchmark-blitter-fill-copy.elf `
+  --mhz 10 --turbo --stats --profile --profile-top 20 --window
+```
 
 ## Guest example
 

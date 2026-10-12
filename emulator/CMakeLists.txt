@@ -202,6 +202,18 @@ if(RISCV_GUEST_COMPILER)
                 INCLUDE_DIRECTORIES ${FHEROES2_ENGINE_DIR}
                 OPTIONS ${FHEROES2_IMAGE_BENCHMARK_OPTIONS} -DUSE_BLITTER_FRAME_COPY=1
                 LIBRARIES ${FHEROES2_IMAGE_BENCHMARK_LIBRARIES})
+            riscv32_add_guest(riscv32-fheroes2-image-benchmark-blitter-fill-copy
+                fheroes2-image-benchmark-blitter-fill-copy rv32i
+                HOSTED_CXX
+                COMPILER ${RISCV_GUEST_CXX_COMPILER}
+                LINKER_SCRIPT guest/ram_linker.ld
+                SOURCES ${FHEROES2_IMAGE_BENCHMARK_SOURCES}
+                INCLUDE_DIRECTORIES ${FHEROES2_ENGINE_DIR}
+                OPTIONS
+                    ${FHEROES2_IMAGE_BENCHMARK_OPTIONS}
+                    -DUSE_BLITTER_FRAME_COPY=1
+                    -DUSE_BLITTER_SCREEN_FILL=1
+                LIBRARIES ${FHEROES2_IMAGE_BENCHMARK_LIBRARIES})
         else()
             message(STATUS "RISC-V libstdc++ or fheroes2 source not found; the image benchmark target is unavailable")
         endif()
@@ -370,7 +382,10 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
     endif()
 
     if(TARGET riscv32-fheroes2-image-benchmark)
-        add_dependencies(riscv32-tests riscv32-fheroes2-image-benchmark riscv32-fheroes2-image-benchmark-blitter)
+        add_dependencies(riscv32-tests
+            riscv32-fheroes2-image-benchmark
+            riscv32-fheroes2-image-benchmark-blitter
+            riscv32-fheroes2-image-benchmark-blitter-fill-copy)
         add_test(
             NAME riscv32-fheroes2-image-benchmark
             COMMAND riscv32-emulator
@@ -393,6 +408,18 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
         )
         set_tests_properties(riscv32-fheroes2-image-benchmark-blitter PROPERTIES
             PASS_REGULAR_EXPRESSION "fheroes2 image benchmark blitter OK"
+            TIMEOUT 30
+        )
+        add_test(
+            NAME riscv32-fheroes2-image-benchmark-blitter-fill-copy
+            COMMAND riscv32-emulator
+                ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2-image-benchmark-blitter-fill-copy.elf
+                --mhz unlimited
+                --max-instructions 200000000
+                --stats
+        )
+        set_tests_properties(riscv32-fheroes2-image-benchmark-blitter-fill-copy PROPERTIES
+            PASS_REGULAR_EXPRESSION "fheroes2 image benchmark blitter fill and copy OK"
             TIMEOUT 30
         )
     endif()
