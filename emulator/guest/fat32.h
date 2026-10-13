@@ -26,14 +26,19 @@ struct Fat32Volume
     uint32_t dataFirstSector;
     uint32_t clusterCount;
     uint32_t rootCluster;
+    uint32_t cachedFatSector;
     uint8_t sectorsPerCluster;
+    uint8_t fatSectorValid;
     uint8_t sector[FAT32_SECTOR_SIZE];
+    uint8_t fatSector[FAT32_SECTOR_SIZE];
 };
 
 struct Fat32File
 {
     uint32_t firstCluster;
     uint32_t size;
+    uint32_t cachedCluster;
+    uint32_t cachedClusterIndex;
 };
 
 struct Fat32DirectoryIterator
@@ -61,9 +66,9 @@ enum Fat32Result fat32_open_directory(struct Fat32Volume* volume, const char* pa
                                       struct Fat32DirectoryIterator* iterator);
 enum Fat32Result fat32_read_directory(struct Fat32Volume* volume, struct Fat32DirectoryIterator* iterator,
                                       struct Fat32DirectoryEntry* entry);
-enum Fat32Result fat32_read_at(struct Fat32Volume* volume, const struct Fat32File* file, uint32_t offset,
+enum Fat32Result fat32_read_at(struct Fat32Volume* volume, struct Fat32File* file, uint32_t offset,
                                uint8_t* destination, uint32_t count, uint32_t* bytesRead);
-enum Fat32Result fat32_read_file(struct Fat32Volume* volume, const struct Fat32File* file, uint8_t* destination,
+enum Fat32Result fat32_read_file(struct Fat32Volume* volume, struct Fat32File* file, uint8_t* destination,
                                  uint32_t capacity);
 
 #endif

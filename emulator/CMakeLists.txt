@@ -269,6 +269,31 @@ if(RISCV_GUEST_COMPILER)
     )
     add_custom_target(riscv32-fat32-test-image DEPENDS ${RISCV32_FAT32_TEST_IMAGE})
 
+    set(RISCV32_HEROES2_AGG_DEFAULT "${CMAKE_CURRENT_SOURCE_DIR}/local-data/HEROES2.AGG")
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/data/HEROES2.AGG")
+        set(RISCV32_HEROES2_AGG_DEFAULT "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/data/HEROES2.AGG")
+    endif()
+    set(RISCV32_HEROES2_AGG "${RISCV32_HEROES2_AGG_DEFAULT}" CACHE FILEPATH
+        "Path to the user's original HEROES2.AGG for RV32 menu tests")
+    set(RISCV32_FHEROES2_DATA_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2-data.img)
+    if(EXISTS "${RISCV32_HEROES2_AGG}")
+        add_custom_command(
+            OUTPUT ${RISCV32_FHEROES2_DATA_IMAGE}
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/guest
+            COMMAND $<TARGET_FILE:riscv32-fat32-image-builder>
+                ${RISCV32_FHEROES2_DATA_IMAGE}
+                --heroes2-agg ${RISCV32_HEROES2_AGG}
+            DEPENDS riscv32-fat32-image-builder tools/create_fat32_test_image.cpp ${RISCV32_HEROES2_AGG}
+            VERBATIM
+        )
+        add_custom_target(riscv32-fheroes2-data-image DEPENDS ${RISCV32_FHEROES2_DATA_IMAGE})
+        message(STATUS "HEROES2.AGG menu test data: ${RISCV32_HEROES2_AGG}")
+    else()
+        message(STATUS
+            "HEROES2.AGG was not found at ${RISCV32_HEROES2_AGG}; "
+            "copy it there or set RISCV32_HEROES2_AGG to enable the real menu-asset test")
+    endif()
+
     riscv32_add_guest(riscv32-fat32-demo fat32-demo rv32i
         SOURCES guest/fat32_demo.c guest/fat32.c guest/block_storage.c)
     add_dependencies(riscv32-fat32-demo riscv32-fat32-test-image)
@@ -331,6 +356,41 @@ if(RISCV_GUEST_COMPILER)
             OPTIONS ${FHEROES2_IMAGE_BENCHMARK_OPTIONS} -DRV32_ENABLE_FILESYSTEM=1
             LIBRARIES ${FHEROES2_IMAGE_BENCHMARK_LIBRARIES})
         add_dependencies(riscv32-fheroes2-resource-init-test riscv32-fat32-test-image)
+
+        riscv32_add_guest(riscv32-fheroes2-menu-assets-test fheroes2-menu-assets-test rv32i
+            HOSTED_CXX
+            COMPILER ${RISCV_GUEST_CXX_COMPILER}
+            LINKER_SCRIPT guest/ram_linker.ld
+            SOURCES
+                guest/fheroes2_menu_assets_test.cpp
+                guest/fheroes2_dir_rv32.cpp
+                guest/fheroes2_system_rv32.cpp
+                guest/fheroes2_logging_stubs.cpp
+                guest/cpp_runtime.cpp
+                guest/heap.cpp
+                guest/newlib_stubs.cpp
+                guest/filesystem.c
+                guest/fat32.c
+                guest/block_storage.c
+                ${FHEROES2_ENGINE_DIR}/agg_file.cpp
+                ${FHEROES2_ENGINE_DIR}/serialize.cpp
+                ${FHEROES2_ENGINE_DIR}/tools.cpp
+                ${FHEROES2_GAME_DIR}/agg/agg.cpp
+                ${FHEROES2_GAME_DIR}/maps/maps_fileinfo.cpp
+                ${FHEROES2_GAME_DIR}/kingdom/color.cpp
+                ${FHEROES2_GAME_DIR}/system/players.cpp
+                ${FHEROES2_GAME_DIR}/system/settings.cpp
+            INCLUDE_DIRECTORIES
+                ${FHEROES2_ENGINE_DIR}
+                ${FHEROES2_GAME_INCLUDE_DIRS}
+                ${RISCV32_GUEST_TOOLCHAIN_ROOT}/include
+                ${CMAKE_CURRENT_SOURCE_DIR}/guest
+            OPTIONS ${FHEROES2_IMAGE_BENCHMARK_OPTIONS} -DRV32_ENABLE_FILESYSTEM=1
+            LIBRARIES ${FHEROES2_IMAGE_BENCHMARK_LIBRARIES})
+        add_dependencies(riscv32-fheroes2-menu-assets-test riscv32-fat32-test-image)
+        if(TARGET riscv32-fheroes2-data-image)
+            add_dependencies(riscv32-fheroes2-menu-assets-test riscv32-fheroes2-data-image)
+        endif()
     endif()
 
     # This target is deliberately separate from the RV32I baseline. Its ELF
@@ -491,6 +551,39 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
             PASS_REGULAR_EXPRESSION "fheroes2 Settings and AGG initialization OK"
             TIMEOUT 20
         )
+    endif()
+
+    if(TARGET riscv32-fheroes2-menu-assets-test)
+        add_dependencies(riscv32-tests riscv32-fheroes2-menu-assets-test)
+        add_test(
+            NAME riscv32-fheroes2-menu-assets-test
+            COMMAND riscv32-emulator
+                ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2-menu-assets-test.elf
+                --disk ${RISCV32_FAT32_TEST_IMAGE}
+                --mhz unlimited
+                --max-instructions 30000000
+                --stats
+        )
+        set_tests_properties(riscv32-fheroes2-menu-assets-test PROPERTIES
+            PASS_REGULAR_EXPRESSION "fheroes2 menu AGG resources OK"
+            TIMEOUT 20
+        )
+
+        if(TARGET riscv32-fheroes2-data-image)
+            add_test(
+                NAME riscv32-fheroes2-real-menu-assets-test
+                COMMAND riscv32-emulator
+                    ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2-menu-assets-test.elf
+                    --disk ${RISCV32_FHEROES2_DATA_IMAGE}
+                    --mhz unlimited
+                    --max-instructions 100000000
+                    --stats
+            )
+            set_tests_properties(riscv32-fheroes2-real-menu-assets-test PROPERTIES
+                PASS_REGULAR_EXPRESSION "fheroes2 menu AGG resources OK"
+                TIMEOUT 30
+            )
+        endif()
     endif()
 
     if(TARGET riscv32-fheroes2-image-benchmark)

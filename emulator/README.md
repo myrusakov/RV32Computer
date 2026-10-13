@@ -65,6 +65,7 @@ the shared run configurations in the next menu:
 - `FAT32 PIO`;
 - `fheroes2 AGG FAT32`;
 - `fheroes2 resource initialization`;
+- `fheroes2 real menu assets`;
 - `Input RV32I`;
 - `Framebuffer RV32IM`.
 
@@ -316,6 +317,34 @@ the RV32 platform layer:
 cmake --build build --target riscv32-fheroes2-resource-init-test
 build/riscv32-emulator.exe build/guest/fheroes2-resource-init-test.elf --disk build/guest/fat32-test.img --mhz 10 --turbo --stats
 ```
+
+The image builder can also import the user's original `HEROES2.AGG`. It first
+validates the complete AGG directory, filename hashes and data ranges, and then
+requires the four resources needed for the first menu-rendering milestone:
+`HEROES.ICN`, `BTNSHNGL.ICN`, `SHNGANIM.ICN` and `KB.PAL`. The archive is copied
+to `DATA/HEROES2.AGG` in a generated 64 MiB FAT32 image; the source archive and
+the generated image are not added to Git.
+
+By default CMake uses `../fheroes2/data/HEROES2.AGG` when it exists. Otherwise,
+copy the archive to the ignored `local-data/HEROES2.AGG` path or select another
+location when configuring:
+
+```powershell
+cmake --preset release `
+  -DRISCV32_HEROES2_AGG="D:/Games/Heroes II/DATA/HEROES2.AGG"
+cmake --build cmake-build-release --target riscv32-fheroes2-menu-assets-test
+cmake-build-release/riscv32-emulator.exe `
+  cmake-build-release/guest/fheroes2-menu-assets-test.elf `
+  --disk cmake-build-release/guest/fheroes2-data.img `
+  --mhz 10 --turbo --stats
+```
+
+In Rider, reload CMake after placing or selecting the archive and run
+`fheroes2 real menu assets`. The guest goes through the original fheroes2
+`Settings`, `AGGInitializer` and `AGGFile` code and prints the byte size of each
+resource found inside the emulated FAT32 storage. This verifies the complete
+host-file to FAT32 to RV32 to fheroes2 path, but does not decode or draw the ICN
+images yet.
 
 The blitter benchmark has CPU-only and accelerated builds generated from the
 same source. They draw identical ten-frame scenes, so their guest instruction
@@ -586,7 +615,9 @@ MBR/GPT partition tables and writes are intentionally not implemented yet.
 Decoded UTF-8 names are currently limited to 255 bytes. The deterministic test
 image contains `DATA/TEST.AGG`, `DATA/HEROES2.AGG` and the VFAT-named
 `DATA/Heroes II Data.agg`; it is generated during the build and lives only in
-the selected CMake build directory.
+the selected CMake build directory. FAT sectors and the most recently resolved
+file cluster are cached, so sequential reads and seeks through a large AGG do
+not restart the cluster-chain traversal for every buffered `fread` call.
 
 ## Keyboard and mouse
 

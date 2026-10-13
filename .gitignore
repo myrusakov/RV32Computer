@@ -21,6 +21,9 @@ compile_commands.json
 # Project-local development toolchains
 .tools/
 
+# User-owned Heroes II data used by the emulator
+emulator/local-data/
+
 # Compiler and linker output
 *.exe
 *.dll

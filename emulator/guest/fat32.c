@@ -125,12 +125,17 @@ static enum Fat32Result next_cluster(struct Fat32Volume* const volume, const uin
     const uint32_t fatSector = volume->fatFirstSector + (fatOffset >> 9u);
     const uint32_t entryOffset = fatOffset & (FAT32_SECTOR_SIZE - 1u);
 
-    if (!read_sector(volume, fatSector))
+    if (volume->fatSectorValid == 0u || volume->cachedFatSector != fatSector)
     {
-        return FAT32_ERROR_STORAGE;
+        if (fatSector >= volume->totalSectors || !block_storage_read(fatSector, 1u, volume->fatSector))
+        {
+            return FAT32_ERROR_STORAGE;
+        }
+        volume->cachedFatSector = fatSector;
+        volume->fatSectorValid = 1u;
     }
 
-    *next = read_le32(&volume->sector[entryOffset]) & 0x0fffffffu;
+    *next = read_le32(&volume->fatSector[entryOffset]) & 0x0fffffffu;
     return FAT32_OK;
 }
 
@@ -524,6 +529,7 @@ enum Fat32Result fat32_mount(struct Fat32Volume* const volume)
         return FAT32_ERROR_STORAGE;
     }
 
+    volume->fatSectorValid = 0u;
     volume->totalSectors = block_storage_sector_count();
     if (!read_sector(volume, 0u))
     {
@@ -612,6 +618,8 @@ enum Fat32Result fat32_open_root(struct Fat32Volume* const volume, const char sh
     }
     file->firstCluster = entry.firstCluster;
     file->size = entry.size;
+    file->cachedCluster = entry.firstCluster;
+    file->cachedClusterIndex = 0u;
     return FAT32_OK;
 }
 
@@ -648,6 +656,8 @@ enum Fat32Result fat32_open_path(struct Fat32Volume* const volume, const char* p
             }
             file->firstCluster = entry.firstCluster;
             file->size = entry.size;
+            file->cachedCluster = entry.firstCluster;
+            file->cachedClusterIndex = 0u;
             return FAT32_OK;
         }
 
@@ -708,9 +718,8 @@ enum Fat32Result fat32_open_directory(struct Fat32Volume* const volume, const ch
     }
 }
 
-enum Fat32Result fat32_read_at(struct Fat32Volume* const volume, const struct Fat32File* const file,
-                               const uint32_t offset, uint8_t* const destination, const uint32_t count,
-                               uint32_t* const bytesRead)
+enum Fat32Result fat32_read_at(struct Fat32Volume* const volume, struct Fat32File* const file, const uint32_t offset,
+                               uint8_t* const destination, const uint32_t count, uint32_t* const bytesRead)
 {
     if (volume == 0 || file == 0 || bytesRead == 0 || (destination == 0 && count != 0u))
     {
@@ -733,7 +742,15 @@ enum Fat32Result fat32_read_at(struct Fat32Volume* const volume, const struct Fa
     }
     const uint32_t clusterSize = 1u << clusterShift;
     uint32_t cluster = file->firstCluster;
-    uint32_t clustersToSkip = offset >> clusterShift;
+    uint32_t clusterIndex = 0u;
+    const uint32_t targetClusterIndex = offset >> clusterShift;
+    if (file->cachedCluster >= 2u && file->cachedClusterIndex <= targetClusterIndex)
+    {
+        cluster = file->cachedCluster;
+        clusterIndex = file->cachedClusterIndex;
+    }
+
+    uint32_t clustersToSkip = targetClusterIndex - clusterIndex;
     for (uint32_t visited = 0u; clustersToSkip != 0u; ++visited)
     {
         if (visited >= volume->clusterCount || cluster < 2u || cluster - 2u >= volume->clusterCount)
@@ -751,8 +768,11 @@ enum Fat32Result fat32_read_at(struct Fat32Volume* const volume, const struct Fa
             return FAT32_ERROR_CHAIN;
         }
         cluster = next;
+        ++clusterIndex;
         --clustersToSkip;
     }
+    file->cachedCluster = cluster;
+    file->cachedClusterIndex = clusterIndex;
 
     uint32_t clusterOffset = offset & (clusterSize - 1u);
     while (*bytesRead != requested)
@@ -800,13 +820,16 @@ enum Fat32Result fat32_read_at(struct Fat32Volume* const volume, const struct Fa
             return FAT32_ERROR_CHAIN;
         }
         cluster = next;
+        ++clusterIndex;
+        file->cachedCluster = cluster;
+        file->cachedClusterIndex = clusterIndex;
         clusterOffset = 0u;
     }
 
     return FAT32_OK;
 }
 
-enum Fat32Result fat32_read_file(struct Fat32Volume* const volume, const struct Fat32File* const file,
+enum Fat32Result fat32_read_file(struct Fat32Volume* const volume, struct Fat32File* const file,
                                  uint8_t* const destination, const uint32_t capacity)
 {
     if (volume == 0 || file == 0 || destination == 0)

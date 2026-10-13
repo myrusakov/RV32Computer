@@ -102,7 +102,7 @@ int main(void)
 
     uint8_t aggHeader[2];
     result = fat32_read_at(&volume, &file, 0u, aggHeader, sizeof(aggHeader), &bytesRead);
-    if (result != FAT32_OK || bytesRead != sizeof(aggHeader) || aggHeader[0] != 1u || aggHeader[1] != 0u)
+    if (result != FAT32_OK || bytesRead != sizeof(aggHeader) || (aggHeader[0] == 0u && aggHeader[1] == 0u))
     {
         uart_puts("FAT32 nested file read failed\n");
         return 1;

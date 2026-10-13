@@ -1,17 +1,20 @@
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
+#include <limits>
+#include <string>
 #include <string_view>
 #include <vector>
 
 namespace
 {
 constexpr std::size_t SECTOR_SIZE = 512U;
-constexpr uint32_t TOTAL_SECTORS = 67584U;
+constexpr uint32_t TOTAL_SECTORS = 131072U;
 constexpr uint16_t RESERVED_SECTORS = 32U;
 constexpr uint8_t FAT_COUNT = 2U;
-constexpr uint32_t FAT_SECTORS = 520U;
+constexpr uint32_t FAT_SECTORS = 1009U;
 constexpr uint32_t DATA_FIRST_SECTOR = RESERVED_SECTORS + FAT_COUNT * FAT_SECTORS;
 constexpr uint32_t ROOT_CLUSTER = 2U;
 constexpr uint32_t DATA_DIRECTORY_CLUSTER = 3U;
@@ -22,35 +25,66 @@ constexpr uint32_t LONG_NAME_AGG_FILE_CLUSTER = 8U;
 constexpr uint32_t HEROES2_AGG_FILE_CLUSTER = 10U;
 constexpr uint32_t TEXT_FILE_SIZE = 1300U;
 constexpr std::string_view TEXT_FILE_PATTERN = "RV32 FAT32 multi-cluster file\n";
-constexpr std::string_view AGG_ENTRY_NAME = "MENU.ICN";
-constexpr std::string_view AGG_ENTRY_PAYLOAD = "RV32 AGG payload";
-constexpr uint32_t AGG_FILE_RECORD_OFFSET = 2U;
-constexpr uint32_t AGG_ENTRY_DATA_OFFSET = AGG_FILE_RECORD_OFFSET + 12U;
-constexpr uint32_t AGG_NAME_TABLE_SIZE = 15U;
-constexpr uint32_t AGG_FILE_SIZE =
-    AGG_ENTRY_DATA_OFFSET + static_cast<uint32_t>(AGG_ENTRY_PAYLOAD.size()) + AGG_NAME_TABLE_SIZE;
 constexpr std::string_view LONG_AGG_FILE_NAME = "Heroes II Data.agg";
 constexpr std::string_view LONG_AGG_SHORT_NAME = "HEROES~1AGG";
+constexpr std::size_t AGG_FILENAME_SIZE = 15U;
 
-void writeLe16(std::vector<uint8_t>& image, const std::size_t offset, const uint16_t value)
+struct SyntheticAggEntry
 {
-    image[offset] = static_cast<uint8_t>(value);
-    image[offset + 1U] = static_cast<uint8_t>(value >> 8U);
+    std::string_view name;
+    std::string_view payload;
+};
+
+constexpr std::array<SyntheticAggEntry, 5> SYNTHETIC_AGG_ENTRIES{{
+    {"MENU.ICN", "RV32 AGG payload"},
+    {"HEROES.ICN", "RV32 synthetic HEROES.ICN"},
+    {"BTNSHNGL.ICN", "RV32 synthetic BTNSHNGL.ICN"},
+    {"SHNGANIM.ICN", "RV32 synthetic SHNGANIM.ICN"},
+    {"KB.PAL", "RV32 synthetic KB.PAL"},
+}};
+
+constexpr std::array<std::string_view, 4> REQUIRED_MENU_RESOURCES{"HEROES.ICN", "BTNSHNGL.ICN", "SHNGANIM.ICN",
+                                                                  "KB.PAL"};
+
+void writeLe16(std::vector<uint8_t>& bytes, const std::size_t offset, const uint16_t value)
+{
+    bytes[offset] = static_cast<uint8_t>(value);
+    bytes[offset + 1U] = static_cast<uint8_t>(value >> 8U);
 }
 
-void writeLe32(std::vector<uint8_t>& image, const std::size_t offset, const uint32_t value)
+void writeLe32(std::vector<uint8_t>& bytes, const std::size_t offset, const uint32_t value)
 {
-    image[offset] = static_cast<uint8_t>(value);
-    image[offset + 1U] = static_cast<uint8_t>(value >> 8U);
-    image[offset + 2U] = static_cast<uint8_t>(value >> 16U);
-    image[offset + 3U] = static_cast<uint8_t>(value >> 24U);
+    bytes[offset] = static_cast<uint8_t>(value);
+    bytes[offset + 1U] = static_cast<uint8_t>(value >> 8U);
+    bytes[offset + 2U] = static_cast<uint8_t>(value >> 16U);
+    bytes[offset + 3U] = static_cast<uint8_t>(value >> 24U);
 }
 
-void writeText(std::vector<uint8_t>& image, const std::size_t offset, const std::string_view text)
+uint16_t readLe16(const std::vector<uint8_t>& bytes, const std::size_t offset)
+{
+    return static_cast<uint16_t>(bytes[offset]) |
+           static_cast<uint16_t>(static_cast<uint16_t>(bytes[offset + 1U]) << 8U);
+}
+
+uint32_t readLe32(const std::vector<uint8_t>& bytes, const std::size_t offset)
+{
+    return static_cast<uint32_t>(bytes[offset]) | (static_cast<uint32_t>(bytes[offset + 1U]) << 8U) |
+           (static_cast<uint32_t>(bytes[offset + 2U]) << 16U) | (static_cast<uint32_t>(bytes[offset + 3U]) << 24U);
+}
+
+void writeText(std::vector<uint8_t>& bytes, const std::size_t offset, const std::string_view text)
 {
     for (std::size_t i = 0U; i < text.size(); ++i)
     {
-        image[offset + i] = static_cast<uint8_t>(text[i]);
+        bytes[offset + i] = static_cast<uint8_t>(text[i]);
+    }
+}
+
+void writeBytes(std::vector<uint8_t>& destination, const std::size_t offset, const std::vector<uint8_t>& source)
+{
+    for (std::size_t i = 0U; i < source.size(); ++i)
+    {
+        destination[offset + i] = source[i];
     }
 }
 
@@ -76,6 +110,16 @@ uint32_t calculateAggFilenameHash(const std::string_view name)
         hash += sum + static_cast<uint8_t>(character);
     }
     return hash;
+}
+
+uint32_t clusterCountForSize(const std::size_t size)
+{
+    return static_cast<uint32_t>((size + SECTOR_SIZE - 1U) / SECTOR_SIZE);
+}
+
+std::size_t clusterOffset(const uint32_t cluster)
+{
+    return static_cast<std::size_t>(DATA_FIRST_SECTOR + cluster - 2U) * SECTOR_SIZE;
 }
 
 void writeDirectoryEntry(std::vector<uint8_t>& image, const std::size_t offset, const std::string_view shortName,
@@ -136,6 +180,137 @@ std::size_t writeLongNameEntries(std::vector<uint8_t>& image, const std::size_t 
     return offset + entryCount * 32U;
 }
 
+std::vector<uint8_t> createSyntheticAgg()
+{
+    constexpr std::size_t recordSize = 12U;
+    const std::size_t recordsOffset = 2U;
+    const std::size_t payloadOffset = recordsOffset + SYNTHETIC_AGG_ENTRIES.size() * recordSize;
+    std::size_t payloadSize = 0U;
+    for (const SyntheticAggEntry& entry : SYNTHETIC_AGG_ENTRIES)
+    {
+        payloadSize += entry.payload.size();
+    }
+
+    const std::size_t namesOffset = payloadOffset + payloadSize;
+    std::vector<uint8_t> archive(namesOffset + SYNTHETIC_AGG_ENTRIES.size() * AGG_FILENAME_SIZE, 0U);
+    writeLe16(archive, 0U, static_cast<uint16_t>(SYNTHETIC_AGG_ENTRIES.size()));
+
+    std::size_t currentPayloadOffset = payloadOffset;
+    for (std::size_t i = 0U; i < SYNTHETIC_AGG_ENTRIES.size(); ++i)
+    {
+        const SyntheticAggEntry& entry = SYNTHETIC_AGG_ENTRIES[i];
+        const std::size_t recordOffset = recordsOffset + i * recordSize;
+        writeLe32(archive, recordOffset, calculateAggFilenameHash(entry.name));
+        writeLe32(archive, recordOffset + 4U, static_cast<uint32_t>(currentPayloadOffset));
+        writeLe32(archive, recordOffset + 8U, static_cast<uint32_t>(entry.payload.size()));
+        writeText(archive, currentPayloadOffset, entry.payload);
+        writeText(archive, namesOffset + i * AGG_FILENAME_SIZE, entry.name);
+        currentPayloadOffset += entry.payload.size();
+    }
+
+    return archive;
+}
+
+bool readFile(const std::string& path, std::vector<uint8_t>& contents)
+{
+    std::ifstream input(path, std::ios::binary | std::ios::ate);
+    if (!input)
+    {
+        std::cerr << "Cannot open HEROES2.AGG: " << path << '\n';
+        return false;
+    }
+
+    const std::streamoff size = input.tellg();
+    if (size <= 0 || static_cast<uint64_t>(size) > std::numeric_limits<uint32_t>::max())
+    {
+        std::cerr << "HEROES2.AGG has an invalid size: " << path << '\n';
+        return false;
+    }
+
+    contents.resize(static_cast<std::size_t>(size));
+    input.seekg(0, std::ios::beg);
+    input.read(reinterpret_cast<char*>(contents.data()), size);
+    if (!input)
+    {
+        std::cerr << "Cannot read HEROES2.AGG: " << path << '\n';
+        return false;
+    }
+
+    return true;
+}
+
+bool validateImportedAgg(const std::vector<uint8_t>& archive)
+{
+    constexpr std::size_t recordSize = 12U;
+    if (archive.size() < 2U)
+    {
+        std::cerr << "HEROES2.AGG is too small\n";
+        return false;
+    }
+
+    const std::size_t count = readLe16(archive, 0U);
+    const std::size_t recordsSize = count * recordSize;
+    const std::size_t namesSize = count * AGG_FILENAME_SIZE;
+    if (count == 0U || recordsSize > archive.size() - 2U || namesSize >= archive.size() ||
+        recordsSize + namesSize >= archive.size() - 2U)
+    {
+        std::cerr << "HEROES2.AGG has an invalid directory size\n";
+        return false;
+    }
+
+    const std::size_t namesOffset = archive.size() - namesSize;
+    std::array<bool, REQUIRED_MENU_RESOURCES.size()> found{};
+    for (std::size_t i = 0U; i < count; ++i)
+    {
+        const std::size_t nameOffset = namesOffset + i * AGG_FILENAME_SIZE;
+        std::size_t nameLength = 0U;
+        while (nameLength < AGG_FILENAME_SIZE && archive[nameOffset + nameLength] != 0U)
+        {
+            ++nameLength;
+        }
+        if (nameLength == AGG_FILENAME_SIZE)
+        {
+            std::cerr << "HEROES2.AGG contains a filename without a terminator\n";
+            return false;
+        }
+
+        const std::string name(reinterpret_cast<const char*>(archive.data() + nameOffset), nameLength);
+        const std::size_t recordOffset = 2U + i * recordSize;
+        if (readLe32(archive, recordOffset) != calculateAggFilenameHash(name))
+        {
+            std::cerr << "HEROES2.AGG filename hash check failed for " << name << '\n';
+            return false;
+        }
+
+        const uint32_t dataOffset = readLe32(archive, recordOffset + 4U);
+        const uint32_t dataSize = readLe32(archive, recordOffset + 8U);
+        if (static_cast<uint64_t>(dataOffset) + dataSize > namesOffset)
+        {
+            std::cerr << "HEROES2.AGG contains an invalid data range for " << name << '\n';
+            return false;
+        }
+
+        for (std::size_t resourceIndex = 0U; resourceIndex < REQUIRED_MENU_RESOURCES.size(); ++resourceIndex)
+        {
+            if (name == REQUIRED_MENU_RESOURCES[resourceIndex] && dataSize > 0U)
+            {
+                found[resourceIndex] = true;
+            }
+        }
+    }
+
+    bool valid = true;
+    for (std::size_t i = 0U; i < REQUIRED_MENU_RESOURCES.size(); ++i)
+    {
+        if (!found[i])
+        {
+            std::cerr << "HEROES2.AGG is missing required menu resource " << REQUIRED_MENU_RESOURCES[i] << '\n';
+            valid = false;
+        }
+    }
+    return valid;
+}
+
 void createBootSector(std::vector<uint8_t>& image)
 {
     image[0] = 0xebU;
@@ -175,13 +350,15 @@ void createBootSector(std::vector<uint8_t>& image)
     }
 }
 
-void createFileSystemInformation(std::vector<uint8_t>& image)
+void createFileSystemInformation(std::vector<uint8_t>& image, const uint32_t heroes2ClusterCount)
 {
+    constexpr uint32_t fixedAllocatedClusterCount = 8U;
+    const uint32_t dataClusterCount = TOTAL_SECTORS - DATA_FIRST_SECTOR;
     const std::size_t offset = SECTOR_SIZE;
     writeLe32(image, offset, 0x41615252U);
     writeLe32(image, offset + 484U, 0x61417272U);
-    writeLe32(image, offset + 488U, 66504U);
-    writeLe32(image, offset + 492U, 10U);
+    writeLe32(image, offset + 488U, dataClusterCount - fixedAllocatedClusterCount - heroes2ClusterCount);
+    writeLe32(image, offset + 492U, HEROES2_AGG_FILE_CLUSTER + heroes2ClusterCount);
     writeLe32(image, offset + 508U, 0xaa550000U);
 
     const std::size_t backupOffset = 7U * SECTOR_SIZE;
@@ -191,7 +368,7 @@ void createFileSystemInformation(std::vector<uint8_t>& image)
     }
 }
 
-void createAllocationTables(std::vector<uint8_t>& image)
+void createAllocationTables(std::vector<uint8_t>& image, const uint32_t heroes2ClusterCount)
 {
     for (uint32_t fatIndex = 0U; fatIndex < FAT_COUNT; ++fatIndex)
     {
@@ -205,24 +382,27 @@ void createAllocationTables(std::vector<uint8_t>& image)
         writeFatEntry(image, fatIndex, TEXT_FILE_FIRST_CLUSTER + 2U, 0x0fffffffU);
         writeFatEntry(image, fatIndex, LONG_NAME_AGG_FILE_CLUSTER, 0x0fffffffU);
         writeFatEntry(image, fatIndex, DATA_DIRECTORY_SECOND_CLUSTER, 0x0fffffffU);
-        writeFatEntry(image, fatIndex, HEROES2_AGG_FILE_CLUSTER, 0x0fffffffU);
+        for (uint32_t i = 0U; i < heroes2ClusterCount; ++i)
+        {
+            const uint32_t cluster = HEROES2_AGG_FILE_CLUSTER + i;
+            writeFatEntry(image, fatIndex, cluster, i + 1U < heroes2ClusterCount ? cluster + 1U : 0x0fffffffU);
+        }
     }
 }
 
 void createRootDirectory(std::vector<uint8_t>& image)
 {
-    const std::size_t rootOffset = static_cast<std::size_t>(DATA_FIRST_SECTOR) * SECTOR_SIZE;
+    const std::size_t rootOffset = clusterOffset(ROOT_CLUSTER);
     writeDirectoryEntry(image, rootOffset, "HEROES  TXT", 0x20U, TEXT_FILE_FIRST_CLUSTER, TEXT_FILE_SIZE);
     writeDirectoryEntry(image, rootOffset + 32U, "DATA       ", 0x10U, DATA_DIRECTORY_CLUSTER, 0U);
 }
 
-void createDataDirectory(std::vector<uint8_t>& image)
+void createDataDirectory(std::vector<uint8_t>& image, const uint32_t syntheticAggSize, const uint32_t heroes2AggSize)
 {
-    const std::size_t directoryOffset =
-        static_cast<std::size_t>(DATA_FIRST_SECTOR + DATA_DIRECTORY_CLUSTER - 2U) * SECTOR_SIZE;
+    const std::size_t directoryOffset = clusterOffset(DATA_DIRECTORY_CLUSTER);
     writeDirectoryEntry(image, directoryOffset, ".          ", 0x10U, DATA_DIRECTORY_CLUSTER, 0U);
     writeDirectoryEntry(image, directoryOffset + 32U, "..         ", 0x10U, ROOT_CLUSTER, 0U);
-    writeDirectoryEntry(image, directoryOffset + 64U, "TEST    AGG", 0x20U, AGG_FILE_CLUSTER, AGG_FILE_SIZE);
+    writeDirectoryEntry(image, directoryOffset + 64U, "TEST    AGG", 0x20U, AGG_FILE_CLUSTER, syntheticAggSize);
     for (std::size_t deletedEntryOffset = directoryOffset + 96U; deletedEntryOffset < directoryOffset + 448U;
          deletedEntryOffset += 32U)
     {
@@ -230,29 +410,16 @@ void createDataDirectory(std::vector<uint8_t>& image)
     }
     writeLongNameEntries(image, directoryOffset + 448U, LONG_AGG_FILE_NAME, LONG_AGG_SHORT_NAME);
 
-    const std::size_t secondDirectoryOffset =
-        static_cast<std::size_t>(DATA_FIRST_SECTOR + DATA_DIRECTORY_SECOND_CLUSTER - 2U) * SECTOR_SIZE;
+    const std::size_t secondDirectoryOffset = clusterOffset(DATA_DIRECTORY_SECOND_CLUSTER);
     writeDirectoryEntry(image, secondDirectoryOffset, LONG_AGG_SHORT_NAME, 0x20U, LONG_NAME_AGG_FILE_CLUSTER,
-                        AGG_FILE_SIZE);
+                        syntheticAggSize);
     writeDirectoryEntry(image, secondDirectoryOffset + 32U, "HEROES2 AGG", 0x20U, HEROES2_AGG_FILE_CLUSTER,
-                        AGG_FILE_SIZE);
-}
-
-void createAggFile(std::vector<uint8_t>& image, const uint32_t cluster)
-{
-    const std::size_t fileOffset = static_cast<std::size_t>(DATA_FIRST_SECTOR + cluster - 2U) * SECTOR_SIZE;
-    writeLe16(image, fileOffset, 1U);
-    writeLe32(image, fileOffset + AGG_FILE_RECORD_OFFSET, calculateAggFilenameHash(AGG_ENTRY_NAME));
-    writeLe32(image, fileOffset + AGG_FILE_RECORD_OFFSET + 4U, AGG_ENTRY_DATA_OFFSET);
-    writeLe32(image, fileOffset + AGG_FILE_RECORD_OFFSET + 8U, static_cast<uint32_t>(AGG_ENTRY_PAYLOAD.size()));
-    writeText(image, fileOffset + AGG_ENTRY_DATA_OFFSET, AGG_ENTRY_PAYLOAD);
-    writeText(image, fileOffset + AGG_FILE_SIZE - AGG_NAME_TABLE_SIZE, AGG_ENTRY_NAME);
+                        heroes2AggSize);
 }
 
 void createTextFile(std::vector<uint8_t>& image)
 {
-    const std::size_t firstFileSector = DATA_FIRST_SECTOR + TEXT_FILE_FIRST_CLUSTER - 2U;
-    const std::size_t fileOffset = firstFileSector * SECTOR_SIZE;
+    const std::size_t fileOffset = clusterOffset(TEXT_FILE_FIRST_CLUSTER);
     for (std::size_t i = 0U; i < TEXT_FILE_SIZE; ++i)
     {
         image[fileOffset + i] = static_cast<uint8_t>(TEXT_FILE_PATTERN[i % TEXT_FILE_PATTERN.size()]);
@@ -262,21 +429,47 @@ void createTextFile(std::vector<uint8_t>& image)
 
 int main(const int argc, char** const argv)
 {
-    if (argc != 2)
+    if (argc != 2 && argc != 4)
     {
-        std::cerr << "Usage: riscv32-fat32-image-builder <output.img>\n";
+        std::cerr << "Usage: riscv32-fat32-image-builder <output.img> [--heroes2-agg <HEROES2.AGG>]\n";
+        return 1;
+    }
+    if (argc == 4 && std::string_view(argv[2]) != "--heroes2-agg")
+    {
+        std::cerr << "Unknown option: " << argv[2] << '\n';
+        return 1;
+    }
+
+    const std::vector<uint8_t> syntheticAgg = createSyntheticAgg();
+    std::vector<uint8_t> heroes2Agg = syntheticAgg;
+    if (argc == 4)
+    {
+        if (!readFile(argv[3], heroes2Agg) || !validateImportedAgg(heroes2Agg))
+        {
+            return 1;
+        }
+    }
+
+    const uint32_t heroes2ClusterCount = clusterCountForSize(heroes2Agg.size());
+    const uint32_t fatEntryCount = static_cast<uint32_t>(FAT_SECTORS * SECTOR_SIZE / 4U);
+    const uint32_t dataClusterLimit = TOTAL_SECTORS - DATA_FIRST_SECTOR + 2U;
+    const uint32_t clusterLimit = fatEntryCount < dataClusterLimit ? fatEntryCount : dataClusterLimit;
+    if (heroes2ClusterCount == 0U || HEROES2_AGG_FILE_CLUSTER + heroes2ClusterCount > clusterLimit)
+    {
+        std::cerr << "HEROES2.AGG is too large for the " << (TOTAL_SECTORS * SECTOR_SIZE / 1024U / 1024U)
+                  << " MiB FAT32 image\n";
         return 1;
     }
 
     std::vector<uint8_t> image(static_cast<std::size_t>(TOTAL_SECTORS) * SECTOR_SIZE, 0U);
     createBootSector(image);
-    createFileSystemInformation(image);
-    createAllocationTables(image);
+    createFileSystemInformation(image, heroes2ClusterCount);
+    createAllocationTables(image, heroes2ClusterCount);
     createRootDirectory(image);
-    createDataDirectory(image);
-    createAggFile(image, AGG_FILE_CLUSTER);
-    createAggFile(image, LONG_NAME_AGG_FILE_CLUSTER);
-    createAggFile(image, HEROES2_AGG_FILE_CLUSTER);
+    createDataDirectory(image, static_cast<uint32_t>(syntheticAgg.size()), static_cast<uint32_t>(heroes2Agg.size()));
+    writeBytes(image, clusterOffset(AGG_FILE_CLUSTER), syntheticAgg);
+    writeBytes(image, clusterOffset(LONG_NAME_AGG_FILE_CLUSTER), syntheticAgg);
+    writeBytes(image, clusterOffset(HEROES2_AGG_FILE_CLUSTER), heroes2Agg);
     createTextFile(image);
 
     std::ofstream output(argv[1], std::ios::binary | std::ios::trunc);
@@ -293,5 +486,13 @@ int main(const int argc, char** const argv)
         return 1;
     }
 
+    if (argc == 4)
+    {
+        std::cout << "Imported and verified HEROES2.AGG (" << heroes2Agg.size() << " bytes)\n";
+        for (const std::string_view resource : REQUIRED_MENU_RESOURCES)
+        {
+            std::cout << "  " << resource << " OK\n";
+        }
+    }
     return 0;
 }
