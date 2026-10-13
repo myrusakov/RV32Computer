@@ -354,9 +354,8 @@ headers expose the types used by unrelated host image-loading functions; those
 functions are removed by section garbage collection, so SDL is neither linked
 nor emulated. The guest then:
 
-1. loads `KB.PAL`, `HEROES.ICN`, `BTNSHNGL.ICN`, `SHNGANIM.ICN` and
-   `ADVMCO.ICN` through the emulated FAT32 filesystem and the original AGG
-   implementation;
+1. loads the main-menu, New Game dialog, palette and cursor resources through
+   the emulated FAT32 filesystem and the original AGG implementation;
 2. decodes the background and button frames with `decodeICNSprite`;
 3. composes the same background and frame indices used by
    `drawMainMenuScreen` into a 640 x 480 indexed image;
@@ -390,9 +389,15 @@ over the current scene, while the framebuffer area under its previous position
 is restored from a cursor-free image. Hovered and pressed buttons use the
 original `BTNSHNGL.ICN` frames at offsets `+1` and `+2`. Releasing the left
 button over the same menu item prints the selected action; Quit and Escape
-stop the guest. The lantern advances every 15 UI ticks, preserving its 250 ms
-interval. Only changed button, cursor and lantern rectangles are sent through
-the blitter, followed by one display present.
+stop the guest. Selecting New Game opens the original stone dialog assembled
+from `BTNNEWGM.ICN`, `SURDRBKG.ICN`, `WINLOSE.ICN`, `STONEBAK.ICN` and
+`REDBACK.ICN`. Its Standard, Campaign and Multi-Player actions are placeholders
+for the next ports; Cancel or Escape returns to the main menu. All resources
+stay decoded in RAM, so switching screens does not read `HEROES2.AGG` again.
+The lantern advances every 15 UI ticks, preserving its 250 ms interval. Only
+changed button, cursor and lantern rectangles are sent through the blitter,
+followed by one display present; a screen transition copies one complete
+composed frame.
 
 The blitter benchmark has CPU-only and accelerated builds generated from the
 same source. They draw identical ten-frame scenes, so their guest instruction

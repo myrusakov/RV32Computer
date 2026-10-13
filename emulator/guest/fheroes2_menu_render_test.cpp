@@ -21,10 +21,27 @@ constexpr uint32_t icnHeaderSize = 6U;
 constexpr std::array<uint32_t, 5> menuButtonFrames{1U, 5U, 9U, 13U, 17U};
 constexpr std::array<const char*, 5> menuButtonNames{"New Game", "Load Game", "High Scores", "Credits", "Quit"};
 constexpr uint32_t menuButtonStateCount = 3U;
+constexpr std::array<uint32_t, 4> newGameButtonFrames{0U, 2U, 4U, 6U};
+constexpr std::array<const char*, 4> newGameButtonNames{"Standard Game", "Campaign Game", "Multi-Player Game",
+                                                        "Cancel"};
+constexpr uint32_t newGameButtonStateCount = 2U;
 constexpr uint32_t lanternFrameCount = 40U;
 constexpr uint32_t lanternAnimatedFrameCount = lanternFrameCount - 1U;
 constexpr uint32_t uiTicksPerSecond = 60U;
 constexpr uint32_t lanternTicksPerFrame = uiTicksPerSecond / 4U;
+
+constexpr int32_t windowBorderSize = 16;
+constexpr int32_t windowBorderEdgeOffset = 43;
+constexpr int32_t windowBackgroundOffset = 22;
+constexpr int32_t buttonShadowOffsetX = -5;
+constexpr int32_t buttonShadowOffsetY = 5;
+constexpr int32_t buttonVerticalGap = 10;
+
+enum class MenuScreen : uint8_t
+{
+    Main,
+    NewGame
+};
 
 constexpr uintptr_t uartData = 0x10000000U;
 constexpr uintptr_t timerCyclesLow = 0x10001000U;
@@ -205,6 +222,193 @@ void drawSprite(const fheroes2::Sprite& sprite, fheroes2::Image& output)
     fheroes2::Blit(sprite, 0, 0, output, sprite.x(), sprite.y(), sprite.width(), sprite.height());
 }
 
+bool decodeButtonFrame(const std::vector<uint8_t>& body, const uint32_t index, fheroes2::Sprite& output)
+{
+    constexpr int32_t embeddedShadowWidth = 5;
+    constexpr int32_t embeddedShadowHeight = 6;
+
+    fheroes2::Sprite original;
+    if (!decodeIcnFrame(body, index, original) || original.width() <= embeddedShadowWidth ||
+        original.height() <= embeddedShadowHeight)
+    {
+        return false;
+    }
+
+    output.resize(original.width() - embeddedShadowWidth, original.height() - embeddedShadowHeight);
+    output.reset();
+    fheroes2::Copy(original, embeddedShadowWidth, 0, output, 0, 0, output.width(), output.height());
+    return true;
+}
+
+bool loadNewGameResources(
+    std::array<std::array<fheroes2::Sprite, newGameButtonStateCount>, newGameButtonFrames.size()>& buttonSprites,
+    fheroes2::Sprite& horizontalBorder, fheroes2::Sprite& verticalBorder, fheroes2::Sprite& stoneBackground,
+    fheroes2::Sprite& redBackground)
+{
+    const std::vector<uint8_t> buttonsIcn = AGG::getDataFromAggFile("BTNNEWGM.ICN", false);
+    const std::vector<uint8_t> horizontalBorderIcn = AGG::getDataFromAggFile("SURDRBKG.ICN", false);
+    const std::vector<uint8_t> verticalBorderIcn = AGG::getDataFromAggFile("WINLOSE.ICN", false);
+    const std::vector<uint8_t> stoneBackgroundIcn = AGG::getDataFromAggFile("STONEBAK.ICN", false);
+    const std::vector<uint8_t> redBackgroundIcn = AGG::getDataFromAggFile("REDBACK.ICN", false);
+    if (buttonsIcn.empty() || horizontalBorderIcn.empty() || verticalBorderIcn.empty() || stoneBackgroundIcn.empty() ||
+        redBackgroundIcn.empty())
+    {
+        return false;
+    }
+
+    for (std::size_t buttonIndex = 0U; buttonIndex < newGameButtonFrames.size(); ++buttonIndex)
+    {
+        for (uint32_t state = 0U; state < newGameButtonStateCount; ++state)
+        {
+            if (!decodeButtonFrame(buttonsIcn, newGameButtonFrames[buttonIndex] + state,
+                                   buttonSprites[buttonIndex][state]))
+            {
+                return false;
+            }
+        }
+    }
+
+    return decodeIcnFrame(horizontalBorderIcn, 0U, horizontalBorder) &&
+           decodeIcnFrame(verticalBorderIcn, 0U, verticalBorder) &&
+           decodeIcnFrame(stoneBackgroundIcn, 0U, stoneBackground) &&
+           decodeIcnFrame(redBackgroundIcn, 0U, redBackground);
+}
+
+void renderMainMenuScene(
+    const fheroes2::Sprite& background, const std::array<fheroes2::Sprite, lanternFrameCount>& lanternFrames,
+    const std::array<std::array<fheroes2::Sprite, menuButtonStateCount>, menuButtonFrames.size()>& buttonSprites,
+    fheroes2::Image& screen, std::array<uint32_t, menuButtonFrames.size()>& buttonStates, const int32_t hovered)
+{
+    screen.fill(0U);
+    fheroes2::Copy(background, 0, 0, screen, background.x(), background.y(), background.width(), background.height());
+    drawSprite(lanternFrames[0], screen);
+    drawSprite(lanternFrames[1], screen);
+
+    buttonStates.fill(0U);
+    for (std::size_t index = 0U; index < buttonSprites.size(); ++index)
+    {
+        const uint32_t state = static_cast<int32_t>(index) == hovered ? 1U : 0U;
+        buttonStates[index] = state;
+        drawSprite(buttonSprites[index][state], screen);
+    }
+}
+
+void renderDialogWindow(const fheroes2::Sprite& horizontalBorder, const fheroes2::Sprite& verticalBorder,
+                        const fheroes2::Sprite& stoneBackground, const fheroes2::Sprite& redBackground,
+                        const fheroes2::Rect& window, fheroes2::Image& output)
+{
+    const int32_t cornerSize = windowBackgroundOffset;
+    const int32_t extraCornerSize = windowBorderEdgeOffset - cornerSize;
+    const int32_t right = window.x + window.width - cornerSize;
+    const int32_t bottom = window.y + window.height - cornerSize;
+    const int32_t verticalRight = verticalBorder.width() - cornerSize;
+    const int32_t verticalBottom = verticalBorder.height() - cornerSize;
+
+    fheroes2::Copy(stoneBackground, 0, 0, output, window.x + windowBackgroundOffset, window.y + windowBackgroundOffset,
+                   window.width - 2 * windowBackgroundOffset, window.height - 2 * windowBackgroundOffset);
+
+    fheroes2::Blit(verticalBorder, 0, 0, output, window.x, window.y, cornerSize, cornerSize);
+    fheroes2::Blit(verticalBorder, verticalRight, 0, output, right, window.y, cornerSize, cornerSize);
+    fheroes2::Blit(verticalBorder, 0, verticalBottom, output, window.x, bottom, cornerSize, cornerSize);
+    fheroes2::Blit(verticalBorder, verticalRight, verticalBottom, output, right, bottom, cornerSize, cornerSize);
+
+    const int32_t rightBorderEdge = verticalBorder.width() - windowBorderEdgeOffset;
+    const int32_t bottomBorderEdge = verticalBorder.height() - windowBorderEdgeOffset;
+    fheroes2::Blit(verticalBorder, cornerSize, 0, output, window.x + cornerSize, window.y, extraCornerSize, cornerSize);
+    fheroes2::Blit(verticalBorder, 0, cornerSize, output, window.x, window.y + cornerSize, cornerSize, extraCornerSize);
+    fheroes2::Blit(verticalBorder, rightBorderEdge, 0, output, right - extraCornerSize, window.y, extraCornerSize,
+                   cornerSize);
+    fheroes2::Blit(verticalBorder, verticalRight, cornerSize, output, right, window.y + cornerSize, cornerSize,
+                   extraCornerSize);
+    fheroes2::Blit(verticalBorder, cornerSize, verticalBottom, output, window.x + cornerSize, bottom, extraCornerSize,
+                   cornerSize);
+    fheroes2::Blit(verticalBorder, 0, bottomBorderEdge, output, window.x, bottom - extraCornerSize, cornerSize,
+                   extraCornerSize);
+    fheroes2::Blit(verticalBorder, rightBorderEdge, verticalBottom, output, right - extraCornerSize, bottom,
+                   extraCornerSize, cornerSize);
+    fheroes2::Blit(verticalBorder, verticalRight, bottomBorderEdge, output, right, bottom - extraCornerSize, cornerSize,
+                   extraCornerSize);
+
+    const int32_t verticalHeight = window.height - 2 * windowBorderEdgeOffset;
+    fheroes2::Blit(verticalBorder, 0, windowBorderEdgeOffset, output, window.x, window.y + windowBorderEdgeOffset,
+                   cornerSize, verticalHeight);
+    fheroes2::Blit(verticalBorder, verticalRight, windowBorderEdgeOffset, output, right,
+                   window.y + windowBorderEdgeOffset, cornerSize, verticalHeight);
+
+    const int32_t horizontalWidth = window.width - 2 * windowBorderEdgeOffset;
+    const int32_t horizontalSourceX = windowBorderEdgeOffset + windowBorderSize;
+    const int32_t horizontalBottom = horizontalBorder.height() - windowBorderSize - cornerSize;
+    fheroes2::Blit(horizontalBorder, horizontalSourceX, 0, output, window.x + windowBorderEdgeOffset, window.y,
+                   horizontalWidth, cornerSize);
+    fheroes2::Blit(horizontalBorder, horizontalSourceX, horizontalBottom, output, window.x + windowBorderEdgeOffset,
+                   bottom, horizontalWidth, cornerSize);
+
+    fheroes2::addGradientShadowForArea(output, {window.x, window.y}, window.width, window.height, windowBorderSize);
+
+    constexpr int32_t gemSize = 9;
+    fheroes2::Image gem;
+    gem.resize(gemSize, gemSize);
+    gem.reset();
+    fheroes2::Copy(redBackground, 20, 2, gem, 0, 0, gemSize, gemSize);
+    fheroes2::Blit(gem, 0, 0, output, window.x + 4, window.y + 2, gemSize, gemSize);
+    fheroes2::Blit(gem, 0, 0, output, window.x + window.width - 2 - gemSize, window.y + 2, gemSize, gemSize);
+    fheroes2::Blit(gem, 0, 0, output, window.x + 4, window.y + window.height - gemSize - 4, gemSize, gemSize);
+    fheroes2::Blit(gem, 0, 0, output, window.x + window.width - 2 - gemSize, window.y + window.height - gemSize - 4,
+                   gemSize, gemSize);
+}
+
+void renderNewGameScene(
+    const fheroes2::Sprite& background, const std::array<fheroes2::Sprite, lanternFrameCount>& lanternFrames,
+    const fheroes2::Sprite& horizontalBorder, const fheroes2::Sprite& verticalBorder,
+    const fheroes2::Sprite& stoneBackground, const fheroes2::Sprite& redBackground,
+    std::array<std::array<fheroes2::Sprite, newGameButtonStateCount>, newGameButtonFrames.size()>& buttonSprites,
+    std::array<fheroes2::Rect, newGameButtonFrames.size()>& buttonAreas,
+    std::array<uint32_t, newGameButtonFrames.size()>& buttonStates, fheroes2::Image& screen)
+{
+    screen.fill(0U);
+    fheroes2::Copy(background, 0, 0, screen, background.x(), background.y(), background.width(), background.height());
+    drawSprite(lanternFrames[0], screen);
+    drawSprite(lanternFrames[1], screen);
+
+    const int32_t buttonWidth = buttonSprites[0][0].width();
+    const int32_t buttonHeight = buttonSprites[0][0].height();
+    const int32_t activeWidth = 52 + buttonWidth;
+    const int32_t activeHeight = 43 + buttonHeight + buttonVerticalGap + 3 * buttonHeight + 2 * buttonVerticalGap;
+    const fheroes2::Rect activeArea{screen.width() - background.x() - (activeWidth + windowBorderSize) - 8,
+                                    background.y() + windowBorderSize + 8, activeWidth, activeHeight};
+    const fheroes2::Rect windowArea{activeArea.x - windowBorderSize, activeArea.y - windowBorderSize,
+                                    activeArea.width + 2 * windowBorderSize, activeArea.height + 2 * windowBorderSize};
+    renderDialogWindow(horizontalBorder, verticalBorder, stoneBackground, redBackground, windowArea, screen);
+
+    buttonStates.fill(0U);
+    const int32_t buttonX = activeArea.x + 25;
+    const int32_t firstButtonY = activeArea.y + 22;
+    for (std::size_t index = 0U; index < 3U; ++index)
+    {
+        const int32_t buttonY = firstButtonY + static_cast<int32_t>(index) * (buttonHeight + buttonVerticalGap);
+        for (fheroes2::Sprite& sprite : buttonSprites[index])
+        {
+            sprite.setPosition(buttonX, buttonY);
+        }
+        buttonAreas[index] = {buttonX, buttonY, buttonWidth, buttonHeight};
+    }
+
+    const int32_t cancelY = activeArea.y * 2 + activeArea.height - firstButtonY - buttonHeight;
+    for (fheroes2::Sprite& sprite : buttonSprites[3])
+    {
+        sprite.setPosition(buttonX, cancelY);
+    }
+    buttonAreas[3] = {buttonX, cancelY, buttonWidth, buttonHeight};
+
+    for (std::size_t index = 0U; index < buttonSprites.size(); ++index)
+    {
+        const fheroes2::Sprite& released = buttonSprites[index][0];
+        fheroes2::addGradientShadow(released, screen, {released.x(), released.y()},
+                                    {buttonShadowOffsetX, buttonShadowOffsetY});
+        drawSprite(released, screen);
+    }
+}
+
 uint64_t readMmio64(const uintptr_t lowAddress, const uintptr_t highAddress)
 {
     uint32_t highBefore = 0U;
@@ -369,8 +573,8 @@ bool drawCursorToFramebuffer(const fheroes2::Image& screen, const fheroes2::Spri
     return copyImageRegionToFramebuffer(cursorBuffer, {0, 0, region.width, region.height}, region.x, region.y);
 }
 
-int32_t hoveredButton(const std::array<fheroes2::Rect, menuButtonFrames.size()>& buttonAreas, const int32_t x,
-                      const int32_t y)
+template <std::size_t ButtonCount>
+int32_t hoveredButton(const std::array<fheroes2::Rect, ButtonCount>& buttonAreas, const int32_t x, const int32_t y)
 {
     for (std::size_t index = 0U; index < buttonAreas.size(); ++index)
     {
@@ -400,6 +604,13 @@ void printMenuAction(const std::size_t buttonIndex)
 {
     uartPuts("fheroes2 menu action: ");
     uartPuts(menuButtonNames[buttonIndex]);
+    uartPuts("\n");
+}
+
+void printNewGameAction(const std::size_t buttonIndex)
+{
+    uartPuts("fheroes2 new game action: ");
+    uartPuts(newGameButtonNames[buttonIndex]);
     uartPuts("\n");
 }
 
@@ -476,9 +687,6 @@ int main()
         }
     }
 
-    drawSprite(lanternFrames[0], screen);
-    drawSprite(lanternFrames[1], screen);
-
     std::array<std::array<fheroes2::Sprite, menuButtonStateCount>, menuButtonFrames.size()> buttonSprites;
     std::array<fheroes2::Rect, menuButtonFrames.size()> buttonAreas;
     std::array<uint32_t, menuButtonFrames.size()> buttonStates{};
@@ -508,8 +716,16 @@ int main()
             bottom = std::max(bottom, button.y() + button.height());
         }
         buttonAreas[buttonIndex] = {left, top, right - left, bottom - top};
-        drawSprite(defaultButton, screen);
     }
+
+    std::array<std::array<fheroes2::Sprite, newGameButtonStateCount>, newGameButtonFrames.size()> newGameButtonSprites;
+    std::array<fheroes2::Rect, newGameButtonFrames.size()> newGameButtonAreas;
+    std::array<uint32_t, newGameButtonFrames.size()> newGameButtonStates{};
+    fheroes2::Sprite horizontalBorder;
+    fheroes2::Sprite verticalBorder;
+    fheroes2::Sprite stoneBackground;
+    fheroes2::Sprite redBackground;
+    bool newGameResourcesLoaded = false;
 
     fheroes2::Sprite cursor;
     if (!decodeIcnFrame(cursorIcn, 0U, cursor))
@@ -527,13 +743,9 @@ int main()
     uint32_t currentMouseButtons = mmio32(mouseButtons);
     uint32_t previousMouseSequence = mmio32(mouseSequence);
     int32_t pressedButton = -1;
-
+    MenuScreen currentScreen = MenuScreen::Main;
     const int32_t initialHoveredButton = hoveredButton(buttonAreas, currentMouseX, currentMouseY);
-    if (initialHoveredButton >= 0)
-    {
-        buttonStates[static_cast<std::size_t>(initialHoveredButton)] = 1U;
-        drawSprite(buttonSprites[static_cast<std::size_t>(initialHoveredButton)][1], screen);
-    }
+    renderMainMenuScene(background, lanternFrames, buttonSprites, screen, buttonStates, initialHoveredButton);
 
     const uint32_t imageChecksum = checksum(screen.image(), static_cast<std::size_t>(screen.width()) * screen.height());
     uartPuts("fheroes2 animated main menu ready checksum=0x");
@@ -567,6 +779,19 @@ int main()
 
         if (escapePressed())
         {
+            if (currentScreen == MenuScreen::NewGame)
+            {
+                currentScreen = MenuScreen::Main;
+                pressedButton = -1;
+                const int32_t hovered = hoveredButton(buttonAreas, currentMouseX, currentMouseY);
+                renderMainMenuScene(background, lanternFrames, buttonSprites, screen, buttonStates, hovered);
+                copyToFramebuffer(screen);
+                drawCursorToFramebuffer(screen, cursor, cursorBuffer, currentMouseX, currentMouseY);
+                mmio32(displayPresent) = 1U;
+                uartPuts("fheroes2 new game action: Cancel (Escape)\n");
+                continue;
+            }
+
             stopUiTimer();
             uartPuts("fheroes2 menu action: Quit (Escape)\n");
             return 0;
@@ -574,8 +799,15 @@ int main()
 
         const uint32_t newMouseSequence = mmio32(mouseSequence);
         const bool inputChanged = newMouseSequence != previousMouseSequence;
-        const bool animateLantern = renderedTick % lanternTicksPerFrame == 0U;
-        if (!inputChanged && !animateLantern)
+        const bool animateLantern = currentScreen == MenuScreen::Main && renderedTick % lanternTicksPerFrame == 0U;
+#if defined(RV32_AUTO_OPEN_NEW_GAME_SCREEN)
+        const bool autoOpenNewGame = (renderedTick == 1U || renderedTick == 3U) && currentScreen == MenuScreen::Main;
+        const bool autoCancelNewGame = renderedTick == 2U && currentScreen == MenuScreen::NewGame;
+#else
+        constexpr bool autoOpenNewGame = false;
+        constexpr bool autoCancelNewGame = false;
+#endif
+        if (!inputChanged && !animateLantern && !autoOpenNewGame && !autoCancelNewGame)
         {
             continue;
         }
@@ -611,7 +843,9 @@ int main()
             currentMouseButtons = mmio32(mouseButtons);
             previousMouseSequence = newMouseSequence;
 
-            const int32_t hovered = hoveredButton(buttonAreas, currentMouseX, currentMouseY);
+            const int32_t hovered = currentScreen == MenuScreen::Main
+                                        ? hoveredButton(buttonAreas, currentMouseX, currentMouseY)
+                                        : hoveredButton(newGameButtonAreas, currentMouseX, currentMouseY);
             const bool wasLeftDown = (previousMouseButtons & mouseButtonLeft) != 0U;
             const bool isLeftDown = (currentMouseButtons & mouseButtonLeft) != 0U;
             if (!wasLeftDown && isLeftDown)
@@ -627,26 +861,106 @@ int main()
                 pressedButton = -1;
             }
 
-            for (std::size_t buttonIndex = 0U; buttonIndex < buttonSprites.size(); ++buttonIndex)
+            if (currentScreen == MenuScreen::Main)
             {
-                uint32_t state = 0U;
-                if (static_cast<int32_t>(buttonIndex) == hovered)
+                for (std::size_t buttonIndex = 0U; buttonIndex < buttonSprites.size(); ++buttonIndex)
                 {
-                    state = isLeftDown && pressedButton == hovered ? 2U : 1U;
-                }
+                    uint32_t state = 0U;
+                    if (static_cast<int32_t>(buttonIndex) == hovered)
+                    {
+                        state = isLeftDown && pressedButton == hovered ? 2U : 1U;
+                    }
 
-                if (buttonStates[buttonIndex] == state)
+                    if (buttonStates[buttonIndex] == state)
+                    {
+                        continue;
+                    }
+
+                    buttonStates[buttonIndex] = state;
+                    drawSprite(buttonSprites[buttonIndex][state], screen);
+                    if (!copyRegionToFramebuffer(screen, buttonAreas[buttonIndex]))
+                    {
+                        stopUiTimer();
+                        uartPuts("fheroes2 menu button update failed\n");
+                        return 1;
+                    }
+                }
+            }
+            else
+            {
+                for (std::size_t buttonIndex = 0U; buttonIndex < newGameButtonSprites.size(); ++buttonIndex)
                 {
-                    continue;
-                }
+                    const uint32_t state =
+                        isLeftDown && pressedButton == hovered && static_cast<int32_t>(buttonIndex) == hovered ? 1U
+                                                                                                               : 0U;
+                    if (newGameButtonStates[buttonIndex] == state)
+                    {
+                        continue;
+                    }
 
-                buttonStates[buttonIndex] = state;
-                drawSprite(buttonSprites[buttonIndex][state], screen);
-                if (!copyRegionToFramebuffer(screen, buttonAreas[buttonIndex]))
+                    newGameButtonStates[buttonIndex] = state;
+                    drawSprite(newGameButtonSprites[buttonIndex][state], screen);
+                    if (!copyRegionToFramebuffer(screen, newGameButtonAreas[buttonIndex]))
+                    {
+                        stopUiTimer();
+                        uartPuts("fheroes2 new game button update failed\n");
+                        return 1;
+                    }
+                }
+            }
+        }
+
+        if (autoOpenNewGame)
+        {
+            selectedButton = 0;
+        }
+        else if (autoCancelNewGame)
+        {
+            selectedButton = static_cast<int32_t>(newGameButtonNames.size() - 1U);
+        }
+
+        if (selectedButton >= 0)
+        {
+            if (currentScreen == MenuScreen::Main)
+            {
+                printMenuAction(static_cast<std::size_t>(selectedButton));
+                if (selectedButton == 0)
+                {
+                    if (!newGameResourcesLoaded)
+                    {
+                        if (!loadNewGameResources(newGameButtonSprites, horizontalBorder, verticalBorder,
+                                                  stoneBackground, redBackground))
+                        {
+                            stopUiTimer();
+                            uartPuts("fheroes2 new game resources failed\n");
+                            return 1;
+                        }
+                        newGameResourcesLoaded = true;
+                    }
+                    renderNewGameScene(background, lanternFrames, horizontalBorder, verticalBorder, stoneBackground,
+                                       redBackground, newGameButtonSprites, newGameButtonAreas, newGameButtonStates,
+                                       screen);
+                    currentScreen = MenuScreen::NewGame;
+                    pressedButton = -1;
+                    copyToFramebuffer(screen);
+                    uartPuts("fheroes2 new game menu ready\n");
+                }
+                else if (static_cast<std::size_t>(selectedButton) == menuButtonNames.size() - 1U)
                 {
                     stopUiTimer();
-                    uartPuts("fheroes2 menu button update failed\n");
-                    return 1;
+                    return 0;
+                }
+            }
+            else
+            {
+                printNewGameAction(static_cast<std::size_t>(selectedButton));
+                if (static_cast<std::size_t>(selectedButton) == newGameButtonNames.size() - 1U)
+                {
+                    const int32_t hovered = hoveredButton(buttonAreas, currentMouseX, currentMouseY);
+                    renderMainMenuScene(background, lanternFrames, buttonSprites, screen, buttonStates, hovered);
+                    currentScreen = MenuScreen::Main;
+                    pressedButton = -1;
+                    copyToFramebuffer(screen);
                 }
             }
         }
@@ -658,15 +972,5 @@ int main()
             return 1;
         }
         mmio32(displayPresent) = 1U;
-
-        if (selectedButton >= 0)
-        {
-            printMenuAction(static_cast<std::size_t>(selectedButton));
-            if (static_cast<std::size_t>(selectedButton) == menuButtonNames.size() - 1U)
-            {
-                stopUiTimer();
-                return 0;
-            }
-        }
     }
 }

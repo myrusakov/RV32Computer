@@ -44,8 +44,9 @@ constexpr std::array<SyntheticAggEntry, 6> SYNTHETIC_AGG_ENTRIES{{
     {"KB.PAL", "RV32 synthetic KB.PAL"},
 }};
 
-constexpr std::array<std::string_view, 5> REQUIRED_MENU_RESOURCES{"HEROES.ICN", "BTNSHNGL.ICN", "SHNGANIM.ICN",
-                                                                  "ADVMCO.ICN", "KB.PAL"};
+constexpr std::array<std::string_view, 10> REQUIRED_MENU_RESOURCES{
+    "HEROES.ICN",   "BTNSHNGL.ICN", "SHNGANIM.ICN", "ADVMCO.ICN",  "BTNNEWGM.ICN",
+    "SURDRBKG.ICN", "WINLOSE.ICN",  "STONEBAK.ICN", "REDBACK.ICN", "KB.PAL"};
 
 void writeLe16(std::vector<uint8_t>& bytes, const std::size_t offset, const uint16_t value)
 {
