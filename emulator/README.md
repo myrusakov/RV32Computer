@@ -291,8 +291,10 @@ cmake --build build --target riscv32-fat32-pio-demo
 build/riscv32-emulator.exe build/guest/fat32-pio-demo.elf --disk build/guest/fat32-test.img --mhz 10 --turbo --stats
 ```
 
-The C++ integration test mounts the same image, uses the fheroes2 `ListFiles`
-interface to enumerate `.agg` files, and opens `/DATA/Heroes II Data.agg`
+The C++ integration test mounts the same image and implements the fheroes2
+`ListFiles` and `System` path-query interfaces on top of the RV32 filesystem.
+It enumerates `.agg` files, corrects case-insensitive long and 8.3 paths,
+distinguishes files from directories, and opens `/DATA/Heroes II Data.agg`
 through Newlib `fopen`/`fread`/`fseek`. It then uses the unmodified
 `fheroes2::AGGFile` implementation to locate and read `MENU.ICN` from the
 synthetic archive:

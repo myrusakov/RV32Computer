@@ -14,6 +14,7 @@ struct Rv32Directory
 struct Rv32DirectoryEntry
 {
     char name[FAT32_MAX_FILENAME_LENGTH + 1u];
+    char shortName[13];
     uint32_t size;
     uint8_t isDirectory;
 };
@@ -31,6 +32,7 @@ extern "C"
     int rv32_filesystem_size(int fileDescriptor, uint32_t* size);
     int rv32_filesystem_open_directory(const char* path, struct Rv32Directory* directory);
     int rv32_filesystem_read_directory(struct Rv32Directory* directory, struct Rv32DirectoryEntry* entry);
+    int rv32_filesystem_is_file(const char* path);
     int rv32_filesystem_is_directory(const char* path);
 
 #ifdef __cplusplus

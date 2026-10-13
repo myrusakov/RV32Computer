@@ -276,6 +276,7 @@ if(RISCV_GUEST_COMPILER)
             SOURCES
                 guest/fheroes2_agg_file_test.cpp
                 guest/fheroes2_dir_rv32.cpp
+                guest/fheroes2_system_rv32.cpp
                 guest/fheroes2_logging_stubs.cpp
                 guest/cpp_runtime.cpp
                 guest/heap.cpp
@@ -515,6 +516,7 @@ if(CLANG_FORMAT_EXECUTABLE)
         guest/fheroes2_image_benchmark.cpp
         guest/fheroes2_agg_file_test.cpp
         guest/fheroes2_dir_rv32.cpp
+        guest/fheroes2_system_rv32.cpp
         guest/fheroes2_logging_stubs.cpp
         guest/newlib_stubs.cpp
         guest/timer_interrupt_demo.c

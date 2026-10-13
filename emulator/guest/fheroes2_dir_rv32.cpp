@@ -94,7 +94,8 @@ void ListFiles::FindFileInDir(const std::string_view path, const std::string_vie
     Rv32DirectoryEntry entry{};
     while (rv32_filesystem_read_directory(&directory, &entry) > 0)
     {
-        if (entry.isDirectory == 0U && equalsCaseInsensitive(entry.name, fileName))
+        if (entry.isDirectory == 0U &&
+            (equalsCaseInsensitive(entry.name, fileName) || equalsCaseInsensitive(entry.shortName, fileName)))
         {
             emplace_back(joinPath(path, entry.name));
             return;

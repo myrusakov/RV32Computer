@@ -1,6 +1,7 @@
 #include "agg_file.h"
 #include "dir.h"
 #include "filesystem.h"
+#include "system.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -42,6 +43,40 @@ int main()
     if (exactArchive.size() != 1U || exactArchive.front() != "/data/Heroes II Data.agg")
     {
         uartPuts("fheroes2 ListFiles exact lookup failed\n");
+        return 1;
+    }
+
+    ListFiles shortArchive;
+    shortArchive.FindFileInDir("/data", "heroes~1.agg");
+    if (shortArchive.size() != 1U || shortArchive.front() != "/data/Heroes II Data.agg")
+    {
+        uartPuts("fheroes2 ListFiles short-name lookup failed\n");
+        return 1;
+    }
+
+    std::string correctedPath;
+    if (!System::GetCaseInsensitivePath("/data/heroes ii data.agg", correctedPath) ||
+        correctedPath != "/DATA/Heroes II Data.agg")
+    {
+        uartPuts("fheroes2 case-insensitive path correction failed\n");
+        return 1;
+    }
+    if (!System::GetCaseInsensitivePath("data/heroes~1.agg", correctedPath) ||
+        correctedPath != "DATA/Heroes II Data.agg")
+    {
+        uartPuts("fheroes2 short-name path correction failed\n");
+        return 1;
+    }
+    if (!System::IsDirectory("/data") || System::IsFile("/data") || !System::IsFile("/DATA/HEROES II DATA.AGG") ||
+        System::IsDirectory("/DATA/HEROES II DATA.AGG") ||
+        System::GetCaseInsensitivePath("/data/missing.agg", correctedPath))
+    {
+        uartPuts("fheroes2 System path query failed\n");
+        return 1;
+    }
+    if (System::concatPath("/data", "Heroes II Data.agg") != "/data/Heroes II Data.agg")
+    {
+        uartPuts("fheroes2 path concatenation failed\n");
         return 1;
     }
 

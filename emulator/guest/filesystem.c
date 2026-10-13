@@ -188,13 +188,33 @@ int rv32_filesystem_read_directory(struct Rv32Directory* const directory, struct
     {
         entry->name[i] = fatEntry.name[i];
     } while (fatEntry.name[i++] != '\0');
+    i = 0u;
+    do
+    {
+        entry->shortName[i] = fatEntry.shortName[i];
+    } while (fatEntry.shortName[i++] != '\0');
     entry->size = fatEntry.size;
     entry->isDirectory = (fatEntry.attributes & FAT32_ATTRIBUTE_DIRECTORY) != 0u;
     return 1;
 }
 
+int rv32_filesystem_is_file(const char* const path)
+{
+    if (path == 0 || (mounted == 0u && rv32_filesystem_mount() != 0))
+    {
+        return 0;
+    }
+
+    struct Fat32File file;
+    return fat32_open_path(&volume, path, &file) == FAT32_OK;
+}
+
 int rv32_filesystem_is_directory(const char* const path)
 {
+    if (path == 0)
+    {
+        return 0;
+    }
     struct Rv32Directory directory;
     return rv32_filesystem_open_directory(path, &directory) == 0;
 }
