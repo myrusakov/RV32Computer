@@ -22,8 +22,9 @@ Implemented in v0.1:
 - asynchronous rectangle fill, copy, transparent-copy and fheroes2 transform-copy blitter;
 - read-only block storage backed by a host disk image, with comparable DMA and
   byte-wide PIO transfer modes;
-- a small guest-side read-only FAT32 driver with 8.3 path, subdirectory,
-  cluster-chain and seekable Newlib file access;
+- a small guest-side read-only FAT32 driver with 8.3 and VFAT long names,
+  subdirectories, directory enumeration, cluster chains and seekable Newlib
+  file access;
 - unlimited or any positive integer MHz pacing mode;
 - instruction, cycle, memory, branch and MMIO counters;
 - per-instruction RV32I/RV32M and per-frame profiling with console and JSON
@@ -278,8 +279,10 @@ build/riscv32-emulator.exe build/guest/block-storage-interrupt-demo.elf --disk b
 The FAT32 demo mounts a generated 33 MiB FAT32 image, finds the 8.3 file
 `HEROES.TXT` in the root directory, reads its 1,300 bytes through a three-cluster
 FAT chain, then tests a range crossing cluster boundaries and resolves
-`/DATA/TEST.AGG`. The DMA and PIO targets run exactly the same filesystem code
-and data workload:
+`/DATA/TEST.AGG`. It also enumerates `DATA`, decodes the VFAT name
+`Heroes II Data.agg`, and verifies that both the long name and its
+`HEROES~1.AGG` alias resolve. The DMA and PIO targets run exactly the same
+filesystem code and data workload:
 
 ```powershell
 cmake --build build --target riscv32-fat32-demo
@@ -288,7 +291,8 @@ cmake --build build --target riscv32-fat32-pio-demo
 build/riscv32-emulator.exe build/guest/fat32-pio-demo.elf --disk build/guest/fat32-test.img --mhz 10 --turbo --stats
 ```
 
-The C++ integration test mounts the same image and opens `/DATA/TEST.AGG`
+The C++ integration test mounts the same image, uses the fheroes2 `ListFiles`
+interface to enumerate `.agg` files, and opens `/DATA/Heroes II Data.agg`
 through Newlib `fopen`/`fread`/`fseek`. It then uses the unmodified
 `fheroes2::AGGFile` implementation to locate and read `MENU.ICN` from the
 synthetic archive:
@@ -551,18 +555,23 @@ subset:
 - mounts a FAT32 volume stored directly in the image, without an MBR partition
   table;
 - validates the 512-byte boot sector and FAT32 cluster count;
-- traverses nested directories and matches case-insensitive 8.3 path components;
+- traverses nested directories and matches long or 8.3 path components with
+  ASCII case folding;
+- validates and decodes chained VFAT UTF-16 long-name entries to UTF-8, while
+  retaining access through their short aliases;
+- enumerates files and directories for the RV32 implementation of the fheroes2
+  `ListFiles` interface;
 - follows FAT cluster chains and reads arbitrary byte ranges, including ranges
   that cross sectors and clusters;
 - exposes eight read-only file descriptors through the Newlib calls used by
   `fopen`, `fread`, `fseek`, `ftell` and `fclose`;
 - rejects malformed chains and too-small destination buffers.
 
-Long file names, directory enumeration, partition tables and writes are
-intentionally not implemented yet. `tools/create_fat32_test_image.cpp` generates
-the deterministic image and its synthetic `DATA/TEST.AGG` archive during the
-build; the approximately 33 MiB `.img` file lives only in the selected CMake
-build directory.
+MBR/GPT partition tables and writes are intentionally not implemented yet.
+Decoded UTF-8 names are currently limited to 255 bytes. The deterministic test
+image contains both `DATA/TEST.AGG` and the VFAT-named
+`DATA/Heroes II Data.agg`; it is generated during the build and lives only in
+the selected CMake build directory.
 
 ## Keyboard and mouse
 

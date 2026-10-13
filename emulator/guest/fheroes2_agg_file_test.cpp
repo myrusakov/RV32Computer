@@ -1,4 +1,5 @@
 #include "agg_file.h"
+#include "dir.h"
 #include "filesystem.h"
 
 #include <cstddef>
@@ -17,6 +18,7 @@ void uartPuts(const char* text)
         ++text;
     }
 }
+
 } // namespace
 
 int main()
@@ -27,8 +29,24 @@ int main()
         return 1;
     }
 
+    ListFiles archives;
+    archives.ReadDir("/data", ".agg");
+    if (archives.size() != 2U)
+    {
+        uartPuts("fheroes2 ListFiles enumeration failed\n");
+        return 1;
+    }
+
+    ListFiles exactArchive;
+    exactArchive.FindFileInDir("/data", "heroes ii data.agg");
+    if (exactArchive.size() != 1U || exactArchive.front() != "/data/Heroes II Data.agg")
+    {
+        uartPuts("fheroes2 ListFiles exact lookup failed\n");
+        return 1;
+    }
+
     fheroes2::AGGFile archive;
-    if (!archive.open("/data/test.agg"))
+    if (!archive.open("/data/Heroes II Data.agg"))
     {
         uartPuts("fheroes2 AGG open failed\n");
         return 1;

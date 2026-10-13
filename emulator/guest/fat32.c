@@ -7,10 +7,13 @@
 #define FAT32_END_OF_CHAIN 0x0ffffff8u
 #define FAT32_BAD_CLUSTER 0x0ffffff7u
 #define FAT32_ATTRIBUTE_VOLUME_ID 0x08u
-#define FAT32_ATTRIBUTE_DIRECTORY 0x10u
 #define FAT32_ATTRIBUTE_LONG_NAME 0x0fu
+#define FAT32_LONG_NAME_LAST_ENTRY 0x40u
+#define FAT32_LONG_NAME_SEQUENCE_MASK 0x1fu
+#define FAT32_LONG_NAME_CHARACTERS_PER_ENTRY 13u
+#define FAT32_MAX_LONG_NAME_ENTRIES 20u
 
-struct Fat32DirectoryEntry
+struct Fat32RawDirectoryEntry
 {
     uint32_t firstCluster;
     uint32_t size;
@@ -58,13 +61,22 @@ static char uppercase_ascii(const char character)
     return character;
 }
 
-static int is_short_name_character(const char character)
+static int names_equal_case_insensitive(const char* left, const char* right)
 {
-    return (character >= 'A' && character <= 'Z') || (character >= '0' && character <= '9') || character == '_' ||
-           character == '-' || character == '$' || character == '~';
+    while (*left != '\0' && *right != '\0')
+    {
+        if (uppercase_ascii(*left) != uppercase_ascii(*right))
+        {
+            return 0;
+        }
+        ++left;
+        ++right;
+    }
+    return *left == '\0' && *right == '\0';
 }
 
-static enum Fat32Result parse_path_component(const char** const path, char shortName[11], int* const isLast)
+static enum Fat32Result parse_path_component(const char** const path, char component[FAT32_MAX_FILENAME_LENGTH + 1u],
+                                             int* const isLast)
 {
     const char* cursor = *path;
     while (is_path_separator(*cursor))
@@ -76,55 +88,22 @@ static enum Fat32Result parse_path_component(const char** const path, char short
         return FAT32_ERROR_UNSUPPORTED;
     }
 
-    for (uint32_t i = 0u; i < 11u; ++i)
-    {
-        shortName[i] = ' ';
-    }
-
-    uint32_t baseLength = 0u;
-    uint32_t extensionLength = 0u;
-    int inExtension = 0;
+    uint32_t length = 0u;
     while (*cursor != '\0' && !is_path_separator(*cursor))
     {
-        const char character = uppercase_ascii(*cursor);
-        if (character == '.')
+        if (length == FAT32_MAX_FILENAME_LENGTH)
         {
-            if (inExtension || baseLength == 0u)
-            {
-                return FAT32_ERROR_UNSUPPORTED;
-            }
-            inExtension = 1;
+            return FAT32_ERROR_UNSUPPORTED;
         }
-        else
-        {
-            if (!is_short_name_character(character))
-            {
-                return FAT32_ERROR_UNSUPPORTED;
-            }
-            if (!inExtension)
-            {
-                if (baseLength == 8u)
-                {
-                    return FAT32_ERROR_UNSUPPORTED;
-                }
-                shortName[baseLength++] = character;
-            }
-            else
-            {
-                if (extensionLength == 3u)
-                {
-                    return FAT32_ERROR_UNSUPPORTED;
-                }
-                shortName[8u + extensionLength++] = character;
-            }
-        }
+        component[length++] = *cursor;
         ++cursor;
     }
 
-    if (baseLength == 0u || (inExtension && extensionLength == 0u))
+    if (length == 0u)
     {
         return FAT32_ERROR_UNSUPPORTED;
     }
+    component[length] = '\0';
 
     while (is_path_separator(*cursor))
     {
@@ -156,7 +135,7 @@ static enum Fat32Result next_cluster(struct Fat32Volume* const volume, const uin
 }
 
 static enum Fat32Result find_directory_entry(struct Fat32Volume* const volume, const uint32_t directoryCluster,
-                                             const char shortName[11], struct Fat32DirectoryEntry* const found)
+                                             const char shortName[11], struct Fat32RawDirectoryEntry* const found)
 {
     uint32_t cluster = directoryCluster;
     for (uint32_t visited = 0u; visited < volume->clusterCount; ++visited)
@@ -222,6 +201,320 @@ static enum Fat32Result find_directory_entry(struct Fat32Volume* const volume, c
     }
 
     return FAT32_ERROR_CHAIN;
+}
+
+static void initialize_directory_iterator(struct Fat32DirectoryIterator* const iterator, const uint32_t cluster)
+{
+    iterator->cluster = cluster;
+    iterator->visitedClusters = 0u;
+    iterator->sectorIndex = 0u;
+    iterator->entryOffset = 0u;
+    iterator->finished = 0u;
+}
+
+static uint8_t short_name_checksum(const uint8_t* const shortName)
+{
+    uint8_t checksum = 0u;
+    for (uint32_t i = 0u; i < 11u; ++i)
+    {
+        checksum = (uint8_t)(((checksum & 1u) << 7u) | (checksum >> 1u));
+        checksum = (uint8_t)(checksum + shortName[i]);
+    }
+    return checksum;
+}
+
+static char short_name_character(const uint8_t character, const int lowercase)
+{
+    if (lowercase && character >= (uint8_t)'A' && character <= (uint8_t)'Z')
+    {
+        return (char)(character + ('a' - 'A'));
+    }
+    return (char)character;
+}
+
+static void format_short_name(const uint8_t* const rawEntry, char output[13])
+{
+    uint32_t outputLength = 0u;
+    uint32_t baseLength = 8u;
+    while (baseLength != 0u && rawEntry[baseLength - 1u] == (uint8_t)' ')
+    {
+        --baseLength;
+    }
+    const int lowercaseBase = (rawEntry[12] & 0x08u) != 0u;
+    for (uint32_t i = 0u; i < baseLength; ++i)
+    {
+        output[outputLength++] = short_name_character(rawEntry[i], lowercaseBase);
+    }
+
+    uint32_t extensionLength = 3u;
+    while (extensionLength != 0u && rawEntry[8u + extensionLength - 1u] == (uint8_t)' ')
+    {
+        --extensionLength;
+    }
+    if (extensionLength != 0u)
+    {
+        output[outputLength++] = '.';
+        const int lowercaseExtension = (rawEntry[12] & 0x10u) != 0u;
+        for (uint32_t i = 0u; i < extensionLength; ++i)
+        {
+            output[outputLength++] = short_name_character(rawEntry[8u + i], lowercaseExtension);
+        }
+    }
+    output[outputLength] = '\0';
+}
+
+static int
+decode_long_name(const uint16_t characters[FAT32_MAX_LONG_NAME_ENTRIES * FAT32_LONG_NAME_CHARACTERS_PER_ENTRY],
+                 char output[FAT32_MAX_FILENAME_LENGTH + 1u])
+{
+    uint32_t inputIndex = 0u;
+    uint32_t outputIndex = 0u;
+    while (inputIndex < FAT32_MAX_LONG_NAME_ENTRIES * FAT32_LONG_NAME_CHARACTERS_PER_ENTRY)
+    {
+        uint32_t codePoint = characters[inputIndex++];
+        if (codePoint == 0u || codePoint == 0xffffu)
+        {
+            break;
+        }
+
+        if (codePoint >= 0xd800u && codePoint <= 0xdbffu)
+        {
+            if (inputIndex == FAT32_MAX_LONG_NAME_ENTRIES * FAT32_LONG_NAME_CHARACTERS_PER_ENTRY)
+            {
+                return 0;
+            }
+            const uint32_t lowSurrogate = characters[inputIndex++];
+            if (lowSurrogate < 0xdc00u || lowSurrogate > 0xdfffu)
+            {
+                return 0;
+            }
+            codePoint = 0x10000u + ((codePoint - 0xd800u) << 10u) + (lowSurrogate - 0xdc00u);
+        }
+        else if (codePoint >= 0xdc00u && codePoint <= 0xdfffu)
+        {
+            return 0;
+        }
+
+        uint32_t byteCount;
+        if (codePoint < 0x80u)
+        {
+            byteCount = 1u;
+        }
+        else if (codePoint < 0x800u)
+        {
+            byteCount = 2u;
+        }
+        else if (codePoint < 0x10000u)
+        {
+            byteCount = 3u;
+        }
+        else
+        {
+            byteCount = 4u;
+        }
+        if (outputIndex + byteCount > FAT32_MAX_FILENAME_LENGTH)
+        {
+            return 0;
+        }
+
+        if (byteCount == 1u)
+        {
+            output[outputIndex++] = (char)codePoint;
+        }
+        else if (byteCount == 2u)
+        {
+            output[outputIndex++] = (char)(0xc0u | (codePoint >> 6u));
+            output[outputIndex++] = (char)(0x80u | (codePoint & 0x3fu));
+        }
+        else if (byteCount == 3u)
+        {
+            output[outputIndex++] = (char)(0xe0u | (codePoint >> 12u));
+            output[outputIndex++] = (char)(0x80u | ((codePoint >> 6u) & 0x3fu));
+            output[outputIndex++] = (char)(0x80u | (codePoint & 0x3fu));
+        }
+        else
+        {
+            output[outputIndex++] = (char)(0xf0u | (codePoint >> 18u));
+            output[outputIndex++] = (char)(0x80u | ((codePoint >> 12u) & 0x3fu));
+            output[outputIndex++] = (char)(0x80u | ((codePoint >> 6u) & 0x3fu));
+            output[outputIndex++] = (char)(0x80u | (codePoint & 0x3fu));
+        }
+    }
+
+    output[outputIndex] = '\0';
+    return outputIndex != 0u;
+}
+
+static void
+copy_long_name_characters(const uint8_t* const rawEntry, const uint32_t sequence,
+                          uint16_t characters[FAT32_MAX_LONG_NAME_ENTRIES * FAT32_LONG_NAME_CHARACTERS_PER_ENTRY])
+{
+    static const uint8_t offsets[FAT32_LONG_NAME_CHARACTERS_PER_ENTRY] = {1u,  3u,  5u,  7u,  9u,  14u, 16u,
+                                                                          18u, 20u, 22u, 24u, 28u, 30u};
+    const uint32_t destinationOffset = (sequence - 1u) * FAT32_LONG_NAME_CHARACTERS_PER_ENTRY;
+    for (uint32_t i = 0u; i < FAT32_LONG_NAME_CHARACTERS_PER_ENTRY; ++i)
+    {
+        characters[destinationOffset + i] = read_le16(&rawEntry[offsets[i]]);
+    }
+}
+
+enum Fat32Result fat32_read_directory(struct Fat32Volume* const volume, struct Fat32DirectoryIterator* const iterator,
+                                      struct Fat32DirectoryEntry* const entry)
+{
+    if (volume == 0 || iterator == 0 || entry == 0)
+    {
+        return FAT32_ERROR_UNSUPPORTED;
+    }
+    if (iterator->finished != 0u)
+    {
+        return FAT32_ERROR_NOT_FOUND;
+    }
+
+    uint16_t longNameCharacters[FAT32_MAX_LONG_NAME_ENTRIES * FAT32_LONG_NAME_CHARACTERS_PER_ENTRY];
+    uint8_t longNameChecksum = 0u;
+    uint32_t expectedSequence = 0u;
+    int longNameValid = 0;
+
+    for (;;)
+    {
+        if (iterator->cluster < 2u || iterator->cluster - 2u >= volume->clusterCount ||
+            iterator->visitedClusters >= volume->clusterCount)
+        {
+            return FAT32_ERROR_CHAIN;
+        }
+
+        if (iterator->sectorIndex >= volume->sectorsPerCluster)
+        {
+            uint32_t next;
+            const enum Fat32Result result = next_cluster(volume, iterator->cluster, &next);
+            if (result != FAT32_OK)
+            {
+                return result;
+            }
+            if (next >= FAT32_END_OF_CHAIN)
+            {
+                iterator->finished = 1u;
+                return FAT32_ERROR_NOT_FOUND;
+            }
+            if (next == FAT32_BAD_CLUSTER)
+            {
+                return FAT32_ERROR_CHAIN;
+            }
+            iterator->cluster = next;
+            ++iterator->visitedClusters;
+            iterator->sectorIndex = 0u;
+            iterator->entryOffset = 0u;
+        }
+
+        const uint32_t sector = cluster_first_sector(volume, iterator->cluster) + iterator->sectorIndex;
+        if (!read_sector(volume, sector))
+        {
+            return FAT32_ERROR_STORAGE;
+        }
+
+        while (iterator->entryOffset < FAT32_SECTOR_SIZE)
+        {
+            const uint8_t* const rawEntry = &volume->sector[iterator->entryOffset];
+            iterator->entryOffset += 32u;
+            if (rawEntry[0] == 0u)
+            {
+                iterator->finished = 1u;
+                return FAT32_ERROR_NOT_FOUND;
+            }
+            if (rawEntry[0] == 0xe5u)
+            {
+                longNameValid = 0;
+                continue;
+            }
+
+            const uint8_t attributes = rawEntry[11];
+            if (attributes == FAT32_ATTRIBUTE_LONG_NAME)
+            {
+                const uint32_t sequence = rawEntry[0] & FAT32_LONG_NAME_SEQUENCE_MASK;
+                if ((rawEntry[0] & FAT32_LONG_NAME_LAST_ENTRY) != 0u)
+                {
+                    longNameValid = sequence != 0u && sequence <= FAT32_MAX_LONG_NAME_ENTRIES && rawEntry[12] == 0u &&
+                                    read_le16(&rawEntry[26]) == 0u;
+                    expectedSequence = sequence;
+                    longNameChecksum = rawEntry[13];
+                    for (uint32_t i = 0u; i < FAT32_MAX_LONG_NAME_ENTRIES * FAT32_LONG_NAME_CHARACTERS_PER_ENTRY; ++i)
+                    {
+                        longNameCharacters[i] = 0xffffu;
+                    }
+                }
+
+                if (!longNameValid || sequence != expectedSequence || rawEntry[13] != longNameChecksum ||
+                    rawEntry[12] != 0u || read_le16(&rawEntry[26]) != 0u)
+                {
+                    longNameValid = 0;
+                    continue;
+                }
+                copy_long_name_characters(rawEntry, sequence, longNameCharacters);
+                --expectedSequence;
+                continue;
+            }
+
+            if ((attributes & FAT32_ATTRIBUTE_VOLUME_ID) != 0u)
+            {
+                longNameValid = 0;
+                continue;
+            }
+
+            format_short_name(rawEntry, entry->shortName);
+            if (longNameValid && expectedSequence == 0u && short_name_checksum(rawEntry) == longNameChecksum &&
+                decode_long_name(longNameCharacters, entry->name))
+            {
+                // The decoded long name is already stored in entry->name.
+            }
+            else
+            {
+                uint32_t i = 0u;
+                do
+                {
+                    entry->name[i] = entry->shortName[i];
+                } while (entry->shortName[i++] != '\0');
+            }
+            longNameValid = 0;
+
+            if ((entry->shortName[0] == '.' && entry->shortName[1] == '\0') ||
+                (entry->shortName[0] == '.' && entry->shortName[1] == '.' && entry->shortName[2] == '\0'))
+            {
+                continue;
+            }
+
+            entry->firstCluster = ((uint32_t)read_le16(&rawEntry[20]) << 16u) | read_le16(&rawEntry[26]);
+            entry->size = read_le32(&rawEntry[28]);
+            entry->attributes = attributes;
+            if ((entry->size != 0u || (attributes & FAT32_ATTRIBUTE_DIRECTORY) != 0u) &&
+                (entry->firstCluster < 2u || entry->firstCluster - 2u >= volume->clusterCount))
+            {
+                return FAT32_ERROR_CHAIN;
+            }
+            return FAT32_OK;
+        }
+
+        ++iterator->sectorIndex;
+        iterator->entryOffset = 0u;
+    }
+}
+
+static enum Fat32Result find_named_directory_entry(struct Fat32Volume* const volume, const uint32_t directoryCluster,
+                                                   const char* const name, struct Fat32DirectoryEntry* const entry)
+{
+    struct Fat32DirectoryIterator iterator;
+    initialize_directory_iterator(&iterator, directoryCluster);
+    for (;;)
+    {
+        const enum Fat32Result result = fat32_read_directory(volume, &iterator, entry);
+        if (result != FAT32_OK)
+        {
+            return result;
+        }
+        if (names_equal_case_insensitive(name, entry->name) || names_equal_case_insensitive(name, entry->shortName))
+        {
+            return FAT32_OK;
+        }
+    }
 }
 
 enum Fat32Result fat32_mount(struct Fat32Volume* const volume)
@@ -307,7 +600,7 @@ enum Fat32Result fat32_open_root(struct Fat32Volume* const volume, const char sh
         return FAT32_ERROR_UNSUPPORTED;
     }
 
-    struct Fat32DirectoryEntry entry;
+    struct Fat32RawDirectoryEntry entry;
     const enum Fat32Result result = find_directory_entry(volume, volume->rootCluster, shortName, &entry);
     if (result != FAT32_OK)
     {
@@ -332,16 +625,16 @@ enum Fat32Result fat32_open_path(struct Fat32Volume* const volume, const char* p
     uint32_t directoryCluster = volume->rootCluster;
     for (;;)
     {
-        char shortName[11];
+        char component[FAT32_MAX_FILENAME_LENGTH + 1u];
         int isLast = 0;
-        enum Fat32Result result = parse_path_component(&path, shortName, &isLast);
+        enum Fat32Result result = parse_path_component(&path, component, &isLast);
         if (result != FAT32_OK)
         {
             return result;
         }
 
         struct Fat32DirectoryEntry entry;
-        result = find_directory_entry(volume, directoryCluster, shortName, &entry);
+        result = find_named_directory_entry(volume, directoryCluster, component, &entry);
         if (result != FAT32_OK)
         {
             return result;
@@ -363,6 +656,55 @@ enum Fat32Result fat32_open_path(struct Fat32Volume* const volume, const char* p
             return FAT32_ERROR_NOT_FOUND;
         }
         directoryCluster = entry.firstCluster;
+    }
+}
+
+enum Fat32Result fat32_open_directory(struct Fat32Volume* const volume, const char* path,
+                                      struct Fat32DirectoryIterator* const iterator)
+{
+    if (volume == 0 || path == 0 || iterator == 0)
+    {
+        return FAT32_ERROR_UNSUPPORTED;
+    }
+
+    while (is_path_separator(*path))
+    {
+        ++path;
+    }
+    if (*path == '\0')
+    {
+        initialize_directory_iterator(iterator, volume->rootCluster);
+        return FAT32_OK;
+    }
+
+    uint32_t directoryCluster = volume->rootCluster;
+    for (;;)
+    {
+        char component[FAT32_MAX_FILENAME_LENGTH + 1u];
+        int isLast = 0;
+        enum Fat32Result result = parse_path_component(&path, component, &isLast);
+        if (result != FAT32_OK)
+        {
+            return result;
+        }
+
+        struct Fat32DirectoryEntry entry;
+        result = find_named_directory_entry(volume, directoryCluster, component, &entry);
+        if (result != FAT32_OK)
+        {
+            return result;
+        }
+        if ((entry.attributes & FAT32_ATTRIBUTE_DIRECTORY) == 0u)
+        {
+            return FAT32_ERROR_NOT_FOUND;
+        }
+
+        directoryCluster = entry.firstCluster;
+        if (isLast)
+        {
+            initialize_directory_iterator(iterator, directoryCluster);
+            return FAT32_OK;
+        }
     }
 }
 

@@ -46,6 +46,20 @@ static int contents_match(const uint8_t* const data, const uint32_t size, const 
     return 1;
 }
 
+static int strings_equal(const char* left, const char* right)
+{
+    while (*left != '\0' && *right != '\0')
+    {
+        if (*left != *right)
+        {
+            return 0;
+        }
+        ++left;
+        ++right;
+    }
+    return *left == '\0' && *right == '\0';
+}
+
 int main(void)
 {
     enum Fat32Result result = fat32_mount(&volume);
@@ -94,6 +108,43 @@ int main(void)
         return 1;
     }
 
-    uart_puts("FAT32 path and range read OK\n");
+    result = fat32_open_path(&volume, "/DATA/Heroes II Data.agg", &file);
+    if (result != FAT32_OK)
+    {
+        uart_puts("FAT32 long-name lookup failed\n");
+        return 1;
+    }
+    result = fat32_open_path(&volume, "/DATA/HEROES~1.AGG", &file);
+    if (result != FAT32_OK)
+    {
+        uart_puts("FAT32 short-alias lookup failed\n");
+        return 1;
+    }
+
+    struct Fat32DirectoryIterator iterator;
+    result = fat32_open_directory(&volume, "/data", &iterator);
+    if (result != FAT32_OK)
+    {
+        uart_puts("FAT32 directory open failed\n");
+        return 1;
+    }
+
+    uint32_t fileCount = 0u;
+    int foundShortName = 0;
+    int foundLongName = 0;
+    struct Fat32DirectoryEntry entry;
+    while ((result = fat32_read_directory(&volume, &iterator, &entry)) == FAT32_OK)
+    {
+        ++fileCount;
+        foundShortName |= strings_equal(entry.name, "TEST.AGG");
+        foundLongName |= strings_equal(entry.name, "Heroes II Data.agg");
+    }
+    if (result != FAT32_ERROR_NOT_FOUND || fileCount != 2u || !foundShortName || !foundLongName)
+    {
+        uart_puts("FAT32 directory enumeration failed\n");
+        return 1;
+    }
+
+    uart_puts("FAT32 directory, LFN, path and range read OK\n");
     return 0;
 }

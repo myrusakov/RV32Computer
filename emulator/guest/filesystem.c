@@ -149,3 +149,52 @@ int rv32_filesystem_size(const int fileDescriptor, uint32_t* const size)
     *size = openFile->file.size;
     return 0;
 }
+
+int rv32_filesystem_open_directory(const char* const path, struct Rv32Directory* const directory)
+{
+    if (directory == 0 || (mounted == 0u && rv32_filesystem_mount() != 0))
+    {
+        return -1;
+    }
+    if (fat32_open_directory(&volume, path, &directory->iterator) != FAT32_OK)
+    {
+        directory->open = 0u;
+        return -1;
+    }
+    directory->open = 1u;
+    return 0;
+}
+
+int rv32_filesystem_read_directory(struct Rv32Directory* const directory, struct Rv32DirectoryEntry* const entry)
+{
+    if (directory == 0 || entry == 0 || directory->open == 0u)
+    {
+        return -1;
+    }
+
+    struct Fat32DirectoryEntry fatEntry;
+    const enum Fat32Result result = fat32_read_directory(&volume, &directory->iterator, &fatEntry);
+    if (result == FAT32_ERROR_NOT_FOUND)
+    {
+        return 0;
+    }
+    if (result != FAT32_OK)
+    {
+        return -1;
+    }
+
+    uint32_t i = 0u;
+    do
+    {
+        entry->name[i] = fatEntry.name[i];
+    } while (fatEntry.name[i++] != '\0');
+    entry->size = fatEntry.size;
+    entry->isDirectory = (fatEntry.attributes & FAT32_ATTRIBUTE_DIRECTORY) != 0u;
+    return 1;
+}
+
+int rv32_filesystem_is_directory(const char* const path)
+{
+    struct Rv32Directory directory;
+    return rv32_filesystem_open_directory(path, &directory) == 0;
+}

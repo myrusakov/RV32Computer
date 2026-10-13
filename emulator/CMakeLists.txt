@@ -275,6 +275,7 @@ if(RISCV_GUEST_COMPILER)
             LINKER_SCRIPT guest/ram_linker.ld
             SOURCES
                 guest/fheroes2_agg_file_test.cpp
+                guest/fheroes2_dir_rv32.cpp
                 guest/fheroes2_logging_stubs.cpp
                 guest/cpp_runtime.cpp
                 guest/heap.cpp
@@ -382,7 +383,7 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
                 --stats
         )
         set_tests_properties(riscv32-fat32-demo PROPERTIES
-            PASS_REGULAR_EXPRESSION "FAT32 path and range read OK"
+            PASS_REGULAR_EXPRESSION "FAT32 directory, LFN, path and range read OK"
             TIMEOUT 5
         )
         add_test(
@@ -395,7 +396,7 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
                 --stats
         )
         set_tests_properties(riscv32-fat32-pio-demo PROPERTIES
-            PASS_REGULAR_EXPRESSION "FAT32 path and range read OK"
+            PASS_REGULAR_EXPRESSION "FAT32 directory, LFN, path and range read OK"
             TIMEOUT 5
         )
     endif()
@@ -513,6 +514,7 @@ if(CLANG_FORMAT_EXECUTABLE)
         guest/heap.cpp
         guest/fheroes2_image_benchmark.cpp
         guest/fheroes2_agg_file_test.cpp
+        guest/fheroes2_dir_rv32.cpp
         guest/fheroes2_logging_stubs.cpp
         guest/newlib_stubs.cpp
         guest/timer_interrupt_demo.c
