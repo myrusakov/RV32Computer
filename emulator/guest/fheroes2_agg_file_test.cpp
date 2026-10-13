@@ -32,7 +32,7 @@ int main()
 
     ListFiles archives;
     archives.ReadDir("/data", ".agg");
-    if (archives.size() != 2U)
+    if (archives.size() != 3U)
     {
         uartPuts("fheroes2 ListFiles enumeration failed\n");
         return 1;

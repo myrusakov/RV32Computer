@@ -171,6 +171,15 @@ if(RISCV_GUEST_COMPILER)
         if(IS_ABSOLUTE "${RISCV32_LIBSTDCXX}" AND EXISTS "${RISCV32_LIBSTDCXX}" AND
            EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/src/engine/image.cpp")
             set(FHEROES2_ENGINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/src/engine")
+            set(FHEROES2_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/src")
+            set(FHEROES2_GAME_DIR "${FHEROES2_SOURCE_DIR}/fheroes2")
+            file(GLOB FHEROES2_GAME_INCLUDE_CANDIDATES LIST_DIRECTORIES true "${FHEROES2_GAME_DIR}/*")
+            set(FHEROES2_GAME_INCLUDE_DIRS)
+            foreach(include_candidate IN LISTS FHEROES2_GAME_INCLUDE_CANDIDATES)
+                if(IS_DIRECTORY "${include_candidate}")
+                    list(APPEND FHEROES2_GAME_INCLUDE_DIRS "${include_candidate}")
+                endif()
+            endforeach()
             set(FHEROES2_IMAGE_BENCHMARK_SOURCES
                 guest/fheroes2_image_benchmark.cpp
                 guest/cpp_runtime.cpp
@@ -290,6 +299,38 @@ if(RISCV_GUEST_COMPILER)
             OPTIONS ${FHEROES2_IMAGE_BENCHMARK_OPTIONS} -DRV32_ENABLE_FILESYSTEM=1
             LIBRARIES ${FHEROES2_IMAGE_BENCHMARK_LIBRARIES})
         add_dependencies(riscv32-fheroes2-agg-file-test riscv32-fat32-test-image)
+
+        riscv32_add_guest(riscv32-fheroes2-resource-init-test fheroes2-resource-init-test rv32i
+            HOSTED_CXX
+            COMPILER ${RISCV_GUEST_CXX_COMPILER}
+            LINKER_SCRIPT guest/ram_linker.ld
+            SOURCES
+                guest/fheroes2_resource_init_test.cpp
+                guest/fheroes2_dir_rv32.cpp
+                guest/fheroes2_system_rv32.cpp
+                guest/fheroes2_logging_stubs.cpp
+                guest/cpp_runtime.cpp
+                guest/heap.cpp
+                guest/newlib_stubs.cpp
+                guest/filesystem.c
+                guest/fat32.c
+                guest/block_storage.c
+                ${FHEROES2_ENGINE_DIR}/agg_file.cpp
+                ${FHEROES2_ENGINE_DIR}/serialize.cpp
+                ${FHEROES2_ENGINE_DIR}/tools.cpp
+                ${FHEROES2_GAME_DIR}/agg/agg.cpp
+                ${FHEROES2_GAME_DIR}/maps/maps_fileinfo.cpp
+                ${FHEROES2_GAME_DIR}/kingdom/color.cpp
+                ${FHEROES2_GAME_DIR}/system/players.cpp
+                ${FHEROES2_GAME_DIR}/system/settings.cpp
+            INCLUDE_DIRECTORIES
+                ${FHEROES2_ENGINE_DIR}
+                ${FHEROES2_GAME_INCLUDE_DIRS}
+                ${RISCV32_GUEST_TOOLCHAIN_ROOT}/include
+                ${CMAKE_CURRENT_SOURCE_DIR}/guest
+            OPTIONS ${FHEROES2_IMAGE_BENCHMARK_OPTIONS} -DRV32_ENABLE_FILESYSTEM=1
+            LIBRARIES ${FHEROES2_IMAGE_BENCHMARK_LIBRARIES})
+        add_dependencies(riscv32-fheroes2-resource-init-test riscv32-fat32-test-image)
     endif()
 
     # This target is deliberately separate from the RV32I baseline. Its ELF
@@ -435,6 +476,23 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
         )
     endif()
 
+    if(TARGET riscv32-fheroes2-resource-init-test)
+        add_dependencies(riscv32-tests riscv32-fheroes2-resource-init-test)
+        add_test(
+            NAME riscv32-fheroes2-resource-init-test
+            COMMAND riscv32-emulator
+                ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2-resource-init-test.elf
+                --disk ${RISCV32_FAT32_TEST_IMAGE}
+                --mhz unlimited
+                --max-instructions 30000000
+                --stats
+        )
+        set_tests_properties(riscv32-fheroes2-resource-init-test PROPERTIES
+            PASS_REGULAR_EXPRESSION "fheroes2 Settings and AGG initialization OK"
+            TIMEOUT 20
+        )
+    endif()
+
     if(TARGET riscv32-fheroes2-image-benchmark)
         add_dependencies(riscv32-tests
             riscv32-fheroes2-image-benchmark
@@ -517,6 +575,7 @@ if(CLANG_FORMAT_EXECUTABLE)
         guest/fheroes2_agg_file_test.cpp
         guest/fheroes2_dir_rv32.cpp
         guest/fheroes2_system_rv32.cpp
+        guest/fheroes2_resource_init_test.cpp
         guest/fheroes2_logging_stubs.cpp
         guest/newlib_stubs.cpp
         guest/timer_interrupt_demo.c

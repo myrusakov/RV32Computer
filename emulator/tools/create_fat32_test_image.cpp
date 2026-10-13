@@ -19,6 +19,7 @@ constexpr uint32_t DATA_DIRECTORY_SECOND_CLUSTER = 9U;
 constexpr uint32_t AGG_FILE_CLUSTER = 4U;
 constexpr uint32_t TEXT_FILE_FIRST_CLUSTER = 5U;
 constexpr uint32_t LONG_NAME_AGG_FILE_CLUSTER = 8U;
+constexpr uint32_t HEROES2_AGG_FILE_CLUSTER = 10U;
 constexpr uint32_t TEXT_FILE_SIZE = 1300U;
 constexpr std::string_view TEXT_FILE_PATTERN = "RV32 FAT32 multi-cluster file\n";
 constexpr std::string_view AGG_ENTRY_NAME = "MENU.ICN";
@@ -204,6 +205,7 @@ void createAllocationTables(std::vector<uint8_t>& image)
         writeFatEntry(image, fatIndex, TEXT_FILE_FIRST_CLUSTER + 2U, 0x0fffffffU);
         writeFatEntry(image, fatIndex, LONG_NAME_AGG_FILE_CLUSTER, 0x0fffffffU);
         writeFatEntry(image, fatIndex, DATA_DIRECTORY_SECOND_CLUSTER, 0x0fffffffU);
+        writeFatEntry(image, fatIndex, HEROES2_AGG_FILE_CLUSTER, 0x0fffffffU);
     }
 }
 
@@ -231,6 +233,8 @@ void createDataDirectory(std::vector<uint8_t>& image)
     const std::size_t secondDirectoryOffset =
         static_cast<std::size_t>(DATA_FIRST_SECTOR + DATA_DIRECTORY_SECOND_CLUSTER - 2U) * SECTOR_SIZE;
     writeDirectoryEntry(image, secondDirectoryOffset, LONG_AGG_SHORT_NAME, 0x20U, LONG_NAME_AGG_FILE_CLUSTER,
+                        AGG_FILE_SIZE);
+    writeDirectoryEntry(image, secondDirectoryOffset + 32U, "HEROES2 AGG", 0x20U, HEROES2_AGG_FILE_CLUSTER,
                         AGG_FILE_SIZE);
 }
 
@@ -272,6 +276,7 @@ int main(const int argc, char** const argv)
     createDataDirectory(image);
     createAggFile(image, AGG_FILE_CLUSTER);
     createAggFile(image, LONG_NAME_AGG_FILE_CLUSTER);
+    createAggFile(image, HEROES2_AGG_FILE_CLUSTER);
     createTextFile(image);
 
     std::ofstream output(argv[1], std::ios::binary | std::ios::trunc);

@@ -64,6 +64,7 @@ the shared run configurations in the next menu:
 - `FAT32 demo`;
 - `FAT32 PIO`;
 - `fheroes2 AGG FAT32`;
+- `fheroes2 resource initialization`;
 - `Input RV32I`;
 - `Framebuffer RV32IM`.
 
@@ -302,6 +303,18 @@ synthetic archive:
 ```powershell
 cmake --build build --target riscv32-fheroes2-agg-file-test
 build/riscv32-emulator.exe build/guest/fheroes2-agg-file-test.elf --disk build/guest/fat32-test.img --mhz 10 --turbo --stats
+```
+
+The resource-initialization test goes one step further and compiles the
+original fheroes2 `settings.cpp`, `agg.cpp`, `agg_file.cpp` and `tools.cpp`
+for RV32. `Settings::FindFiles` discovers `DATA/HEROES2.AGG`, the unmodified
+`AGGInitializer` opens it, and `AGG::getDataFromAggFile` reads `MENU.ICN`.
+Only the OS-facing `System` and `ListFiles` implementations are replaced by
+the RV32 platform layer:
+
+```powershell
+cmake --build build --target riscv32-fheroes2-resource-init-test
+build/riscv32-emulator.exe build/guest/fheroes2-resource-init-test.elf --disk build/guest/fat32-test.img --mhz 10 --turbo --stats
 ```
 
 The blitter benchmark has CPU-only and accelerated builds generated from the
@@ -571,7 +584,7 @@ subset:
 
 MBR/GPT partition tables and writes are intentionally not implemented yet.
 Decoded UTF-8 names are currently limited to 255 bytes. The deterministic test
-image contains both `DATA/TEST.AGG` and the VFAT-named
+image contains `DATA/TEST.AGG`, `DATA/HEROES2.AGG` and the VFAT-named
 `DATA/Heroes II Data.agg`; it is generated during the build and lives only in
 the selected CMake build directory.
 

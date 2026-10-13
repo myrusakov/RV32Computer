@@ -132,14 +132,16 @@ int main(void)
     uint32_t fileCount = 0u;
     int foundShortName = 0;
     int foundLongName = 0;
+    int foundHeroes2 = 0;
     struct Fat32DirectoryEntry entry;
     while ((result = fat32_read_directory(&volume, &iterator, &entry)) == FAT32_OK)
     {
         ++fileCount;
         foundShortName |= strings_equal(entry.name, "TEST.AGG");
         foundLongName |= strings_equal(entry.name, "Heroes II Data.agg");
+        foundHeroes2 |= strings_equal(entry.name, "HEROES2.AGG");
     }
-    if (result != FAT32_ERROR_NOT_FOUND || fileCount != 2u || !foundShortName || !foundLongName)
+    if (result != FAT32_ERROR_NOT_FOUND || fileCount != 3u || !foundShortName || !foundLongName || !foundHeroes2)
     {
         uart_puts("FAT32 directory enumeration failed\n");
         return 1;

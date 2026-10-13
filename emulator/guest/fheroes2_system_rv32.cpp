@@ -3,6 +3,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace
 {
@@ -145,6 +146,42 @@ bool resolvePath(const std::string_view path, std::string& correctedPath, bool& 
     }
 }
 } // namespace
+
+bool System::isHandheldDevice()
+{
+    return false;
+}
+
+void System::appendOSSpecificDirectories(std::vector<std::string>&) {}
+
+std::string System::GetConfigDirectory(const std::string_view)
+{
+    return "/";
+}
+
+std::string System::GetDataDirectory(const std::string_view)
+{
+    return "/";
+}
+
+std::string System::GetParentDirectory(std::string_view path)
+{
+    while (path.size() > 1U && isPathSeparator(path.back()))
+    {
+        path.remove_suffix(1U);
+    }
+
+    const std::size_t separator = path.find_last_of("/\\");
+    if (separator == std::string_view::npos)
+    {
+        return {};
+    }
+    if (separator == 0U)
+    {
+        return "/";
+    }
+    return std::string(path.substr(0U, separator));
+}
 
 std::string System::concatPath(const std::string_view left, const std::string_view right)
 {
