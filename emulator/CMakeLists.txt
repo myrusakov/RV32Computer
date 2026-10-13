@@ -391,7 +391,7 @@ if(RISCV_GUEST_COMPILER)
         if(TARGET riscv32-fheroes2-data-image)
             add_dependencies(riscv32-fheroes2-menu-assets-test riscv32-fheroes2-data-image)
 
-            riscv32_add_guest(riscv32-fheroes2-menu-render-test fheroes2-menu-render-test rv32i
+            riscv32_add_guest(riscv32-fheroes2-menu-render-test fheroes2-menu-render-test rv32i_zicsr
                 HOSTED_CXX
                 COMPILER ${RISCV_GUEST_CXX_COMPILER}
                 LINKER_SCRIPT guest/ram_linker.ld
@@ -629,13 +629,15 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
             COMMAND riscv32-emulator
                 ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2-menu-render-test.elf
                 --disk ${RISCV32_FHEROES2_DATA_IMAGE}
-                --mhz unlimited
+                --mhz 10
+                --turbo
+                --max-frames 41
                 --max-instructions 200000000
                 --stats
                 --framebuffer-dump ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2-menu.ppm
         )
         set_tests_properties(riscv32-fheroes2-menu-render-test PROPERTIES
-            PASS_REGULAR_EXPRESSION "fheroes2 static main menu rendered"
+            PASS_REGULAR_EXPRESSION "fheroes2 animated main menu ready"
             TIMEOUT 60
         )
     endif()

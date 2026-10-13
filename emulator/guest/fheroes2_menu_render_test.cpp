@@ -18,8 +18,17 @@ namespace
 {
 constexpr uint32_t icnHeaderSize = 6U;
 constexpr std::array<uint32_t, 5> menuButtonFrames{1U, 5U, 9U, 13U, 17U};
+constexpr uint32_t lanternFrameCount = 40U;
+constexpr uint32_t lanternAnimatedFrameCount = lanternFrameCount - 1U;
+constexpr uint32_t lanternFrameDelayMilliseconds = 250U;
 
 constexpr uintptr_t uartData = 0x10000000U;
+constexpr uintptr_t timerCyclesLow = 0x10001000U;
+constexpr uintptr_t timerCyclesHigh = 0x10001004U;
+constexpr uintptr_t timerFrequencyLow = 0x10001010U;
+constexpr uintptr_t timerFrequencyHigh = 0x10001014U;
+constexpr uintptr_t timerCompareLow = 0x10001018U;
+constexpr uintptr_t timerCompareHigh = 0x1000101CU;
 constexpr uintptr_t displayWidth = 0x10002000U;
 constexpr uintptr_t displayHeight = 0x10002004U;
 constexpr uintptr_t displayStride = 0x10002008U;
@@ -38,6 +47,59 @@ constexpr uintptr_t blitterCommand = blitterBase + 32U;
 constexpr uintptr_t blitterStatus = blitterBase + 36U;
 constexpr uint32_t blitterCommandCopy = 2U;
 constexpr uint32_t blitterStatusBusy = 1U;
+
+constexpr uint32_t mstatusMachineInterruptEnable = 1U << 3U;
+constexpr uint32_t mieMachineTimerInterruptEnable = 1U << 7U;
+
+volatile uint32_t timerTicks = 0U;
+uint64_t nextTimerCompare = 0U;
+uint64_t timerIntervalCycles = 0U;
+
+extern "C" void timerInterruptBody();
+extern "C" void timerInterruptHandler();
+
+__asm__(".section .text.timer_interrupt_handler,\"ax\",@progbits\n"
+        ".align 2\n"
+        ".globl timerInterruptHandler\n"
+        ".type timerInterruptHandler, @function\n"
+        "timerInterruptHandler:\n"
+        "  addi sp, sp, -64\n"
+        "  sw ra, 0(sp)\n"
+        "  sw t0, 4(sp)\n"
+        "  sw t1, 8(sp)\n"
+        "  sw t2, 12(sp)\n"
+        "  sw t3, 16(sp)\n"
+        "  sw t4, 20(sp)\n"
+        "  sw t5, 24(sp)\n"
+        "  sw t6, 28(sp)\n"
+        "  sw a0, 32(sp)\n"
+        "  sw a1, 36(sp)\n"
+        "  sw a2, 40(sp)\n"
+        "  sw a3, 44(sp)\n"
+        "  sw a4, 48(sp)\n"
+        "  sw a5, 52(sp)\n"
+        "  sw a6, 56(sp)\n"
+        "  sw a7, 60(sp)\n"
+        "  call timerInterruptBody\n"
+        "  lw ra, 0(sp)\n"
+        "  lw t0, 4(sp)\n"
+        "  lw t1, 8(sp)\n"
+        "  lw t2, 12(sp)\n"
+        "  lw t3, 16(sp)\n"
+        "  lw t4, 20(sp)\n"
+        "  lw t5, 24(sp)\n"
+        "  lw t6, 28(sp)\n"
+        "  lw a0, 32(sp)\n"
+        "  lw a1, 36(sp)\n"
+        "  lw a2, 40(sp)\n"
+        "  lw a3, 44(sp)\n"
+        "  lw a4, 48(sp)\n"
+        "  lw a5, 52(sp)\n"
+        "  lw a6, 56(sp)\n"
+        "  lw a7, 60(sp)\n"
+        "  addi sp, sp, 64\n"
+        "  mret\n"
+        ".size timerInterruptHandler, .-timerInterruptHandler\n");
 
 volatile uint32_t& mmio32(const uintptr_t address)
 {
@@ -127,6 +189,62 @@ void drawSprite(const fheroes2::Sprite& sprite, fheroes2::Image& output)
     fheroes2::Blit(sprite, 0, 0, output, sprite.x(), sprite.y(), sprite.width(), sprite.height());
 }
 
+uint64_t readMmio64(const uintptr_t lowAddress, const uintptr_t highAddress)
+{
+    uint32_t highBefore = 0U;
+    uint32_t low = 0U;
+    uint32_t highAfter = 0U;
+    do
+    {
+        highBefore = mmio32(highAddress);
+        low = mmio32(lowAddress);
+        highAfter = mmio32(highAddress);
+    } while (highBefore != highAfter);
+
+    return (static_cast<uint64_t>(highAfter) << 32U) | low;
+}
+
+void setTimerCompare(const uint64_t value)
+{
+    mmio32(timerCompareLow) = 0xFFFFFFFFU;
+    mmio32(timerCompareHigh) = static_cast<uint32_t>(value >> 32U);
+    mmio32(timerCompareLow) = static_cast<uint32_t>(value);
+}
+
+extern "C" void timerInterruptBody()
+{
+    ++timerTicks;
+    nextTimerCompare += timerIntervalCycles;
+    setTimerCompare(nextTimerCompare);
+}
+
+bool startLanternTimer()
+{
+    const uint64_t frequency = readMmio64(timerFrequencyLow, timerFrequencyHigh);
+    if (frequency == 0U)
+    {
+        return false;
+    }
+
+    timerIntervalCycles = frequency * lanternFrameDelayMilliseconds / 1000U;
+    if (timerIntervalCycles == 0U)
+    {
+        return false;
+    }
+
+    timerTicks = 0U;
+    nextTimerCompare = readMmio64(timerCyclesLow, timerCyclesHigh) + timerIntervalCycles;
+    setTimerCompare(nextTimerCompare);
+
+    __asm__ volatile("csrw mtvec, %0"
+                     :
+                     : "r"(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(timerInterruptHandler)))
+                     : "memory");
+    __asm__ volatile("csrs mie, %0" : : "r"(mieMachineTimerInterruptEnable) : "memory");
+    __asm__ volatile("csrs mstatus, %0" : : "r"(mstatusMachineInterruptEnable) : "memory");
+    return true;
+}
+
 void waitForBlitter()
 {
     while ((mmio32(blitterStatus) & blitterStatusBusy) != 0U)
@@ -145,6 +263,33 @@ void copyToFramebuffer(const fheroes2::Image& image)
     mmio32(blitterHeight) = static_cast<uint32_t>(image.height());
     mmio32(blitterCommand) = blitterCommandCopy;
     waitForBlitter();
+}
+
+bool copyRegionToFramebuffer(const fheroes2::Image& image, const fheroes2::Rect& region)
+{
+    if (region.x < 0 || region.y < 0 || region.width <= 0 || region.height <= 0 ||
+        region.x + region.width > image.width() || region.y + region.height > image.height())
+    {
+        return false;
+    }
+
+    const uint32_t sourceStride = static_cast<uint32_t>(image.width());
+    const uint32_t destinationStride = mmio32(displayStride);
+    const uintptr_t source = reinterpret_cast<uintptr_t>(image.image()) +
+                             static_cast<uint32_t>(region.y) * sourceStride + static_cast<uint32_t>(region.x);
+    const uintptr_t destination = mmio32(framebufferAddress) + static_cast<uint32_t>(region.y) * destinationStride +
+                                  static_cast<uint32_t>(region.x);
+
+    waitForBlitter();
+    mmio32(blitterSource) = source;
+    mmio32(blitterDestination) = destination;
+    mmio32(blitterSourceStride) = sourceStride;
+    mmio32(blitterDestinationStride) = destinationStride;
+    mmio32(blitterWidth) = static_cast<uint32_t>(region.width);
+    mmio32(blitterHeight) = static_cast<uint32_t>(region.height);
+    mmio32(blitterCommand) = blitterCommandCopy;
+    waitForBlitter();
+    return true;
 }
 
 uint32_t checksum(const uint8_t* data, const std::size_t size)
@@ -187,7 +332,9 @@ int main()
     const std::vector<uint8_t> palette = AGG::getDataFromAggFile("KB.PAL", false);
     const std::vector<uint8_t> backgroundIcn = AGG::getDataFromAggFile("HEROES.ICN", false);
     const std::vector<uint8_t> buttonsIcn = AGG::getDataFromAggFile("BTNSHNGL.ICN", false);
-    if (palette.size() != fheroes2::paletteSizeBytes || backgroundIcn.empty() || buttonsIcn.empty())
+    const std::vector<uint8_t> lanternIcn = AGG::getDataFromAggFile("SHNGANIM.ICN", false);
+    if (palette.size() != fheroes2::paletteSizeBytes || backgroundIcn.empty() || buttonsIcn.empty() ||
+        lanternIcn.empty())
     {
         uartPuts("fheroes2 menu render resources failed\n");
         return 1;
@@ -207,6 +354,19 @@ int main()
     screen.fill(0U);
     fheroes2::Copy(background, 0, 0, screen, background.x(), background.y(), background.width(), background.height());
 
+    std::array<fheroes2::Sprite, lanternFrameCount> lanternFrames;
+    for (uint32_t frame = 0U; frame < lanternFrames.size(); ++frame)
+    {
+        if (!decodeIcnFrame(lanternIcn, frame, lanternFrames[frame]))
+        {
+            uartPuts("fheroes2 menu lantern decode failed\n");
+            return 1;
+        }
+    }
+
+    drawSprite(lanternFrames[0], screen);
+    drawSprite(lanternFrames[1], screen);
+
     for (const uint32_t frame : menuButtonFrames)
     {
         fheroes2::Sprite button;
@@ -218,12 +378,39 @@ int main()
         drawSprite(button, screen);
     }
 
+    const uint32_t imageChecksum = checksum(screen.image(), static_cast<std::size_t>(screen.width()) * screen.height());
+    uartPuts("fheroes2 animated main menu ready checksum=0x");
+    uartPutHex(imageChecksum);
+    uartPuts("\n");
+
     copyToFramebuffer(screen);
     mmio32(displayPresent) = 1U;
 
-    const uint32_t imageChecksum = checksum(screen.image(), static_cast<std::size_t>(screen.width()) * screen.height());
-    uartPuts("fheroes2 static main menu rendered checksum=0x");
-    uartPutHex(imageChecksum);
-    uartPuts("\n");
-    return 0;
+    if (!startLanternTimer())
+    {
+        uartPuts("fheroes2 menu timer requires a fixed --mhz value\n");
+        return 1;
+    }
+
+    uint32_t renderedTick = 0U;
+    uint32_t animationFrame = 0U;
+    while (true)
+    {
+        while (renderedTick == timerTicks)
+        {
+            __asm__ volatile("wfi" : : : "memory");
+        }
+
+        ++renderedTick;
+        const uint32_t frameIndex = 1U + animationFrame % lanternAnimatedFrameCount;
+        ++animationFrame;
+        const fheroes2::Sprite& lantern = lanternFrames[frameIndex];
+        drawSprite(lantern, screen);
+        if (!copyRegionToFramebuffer(screen, {lantern.x(), lantern.y(), lantern.width(), lantern.height()}))
+        {
+            uartPuts("fheroes2 menu lantern region failed\n");
+            return 1;
+        }
+        mmio32(displayPresent) = 1U;
+    }
 }

@@ -66,7 +66,7 @@ the shared run configurations in the next menu:
 - `fheroes2 AGG FAT32`;
 - `fheroes2 resource initialization`;
 - `fheroes2 real menu assets`;
-- `fheroes2 static main menu`;
+- `fheroes2 animated main menu`;
 - `Input RV32I`;
 - `Framebuffer RV32IM`.
 
@@ -362,7 +362,7 @@ nor emulated. The guest then:
 4. copies the completed image into the framebuffer with one blitter command,
    installs the real palette and presents the frame.
 
-Run `fheroes2 static main menu` in Rider to keep the rendered framebuffer open,
+Run `fheroes2 animated main menu` in Rider to keep the rendered framebuffer open,
 or use the command line:
 
 ```powershell
@@ -370,12 +370,17 @@ cmake --build cmake-build-release --target riscv32-fheroes2-menu-render-test
 cmake-build-release/riscv32-emulator.exe `
   cmake-build-release/guest/fheroes2-menu-render-test.elf `
   --disk cmake-build-release/guest/fheroes2-data.img `
-  --mhz 10 --turbo --stats --window
+  --mhz 10 --stats --window
 ```
 
-This is deliberately a static rendering target. `SHNGANIM.ICN` is already
-available in the generated disk image, but timer-driven lantern animation is
-the next milestone.
+The same target also loads and decodes all 40 `SHNGANIM.ICN` frames once. It
+uses the original 250 ms main-menu interval and cycles through frames 1 to 39,
+matching `ICN::getAnimatedIcnIndex`. A machine timer interrupt wakes the CPU
+from `WFI` for each update. The guest overlays only the next lantern sprite and
+asks the blitter to copy that sprite's rectangle, rather than rebuilding or
+copying the entire screen. The Rider configuration deliberately omits
+`--turbo`, so the animation runs at its real virtual speed until the window is
+closed. Automated tests use turbo mode and stop after 41 presented frames.
 
 The blitter benchmark has CPU-only and accelerated builds generated from the
 same source. They draw identical ten-frame scenes, so their guest instruction
