@@ -35,16 +35,17 @@ struct SyntheticAggEntry
     std::string_view payload;
 };
 
-constexpr std::array<SyntheticAggEntry, 5> SYNTHETIC_AGG_ENTRIES{{
+constexpr std::array<SyntheticAggEntry, 6> SYNTHETIC_AGG_ENTRIES{{
     {"MENU.ICN", "RV32 AGG payload"},
     {"HEROES.ICN", "RV32 synthetic HEROES.ICN"},
     {"BTNSHNGL.ICN", "RV32 synthetic BTNSHNGL.ICN"},
     {"SHNGANIM.ICN", "RV32 synthetic SHNGANIM.ICN"},
+    {"ADVMCO.ICN", "RV32 synthetic ADVMCO.ICN"},
     {"KB.PAL", "RV32 synthetic KB.PAL"},
 }};
 
-constexpr std::array<std::string_view, 4> REQUIRED_MENU_RESOURCES{"HEROES.ICN", "BTNSHNGL.ICN", "SHNGANIM.ICN",
-                                                                  "KB.PAL"};
+constexpr std::array<std::string_view, 5> REQUIRED_MENU_RESOURCES{"HEROES.ICN", "BTNSHNGL.ICN", "SHNGANIM.ICN",
+                                                                  "ADVMCO.ICN", "KB.PAL"};
 
 void writeLe16(std::vector<uint8_t>& bytes, const std::size_t offset, const uint16_t value)
 {

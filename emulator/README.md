@@ -66,7 +66,7 @@ the shared run configurations in the next menu:
 - `fheroes2 AGG FAT32`;
 - `fheroes2 resource initialization`;
 - `fheroes2 real menu assets`;
-- `fheroes2 animated main menu`;
+- `fheroes2 main menu`;
 - `Input RV32I`;
 - `Framebuffer RV32IM`.
 
@@ -354,15 +354,16 @@ headers expose the types used by unrelated host image-loading functions; those
 functions are removed by section garbage collection, so SDL is neither linked
 nor emulated. The guest then:
 
-1. loads `KB.PAL`, `HEROES.ICN` and `BTNSHNGL.ICN` through the emulated FAT32
-   filesystem and the original AGG implementation;
+1. loads `KB.PAL`, `HEROES.ICN`, `BTNSHNGL.ICN`, `SHNGANIM.ICN` and
+   `ADVMCO.ICN` through the emulated FAT32 filesystem and the original AGG
+   implementation;
 2. decodes the background and button frames with `decodeICNSprite`;
 3. composes the same background and frame indices used by
    `drawMainMenuScreen` into a 640 x 480 indexed image;
 4. copies the completed image into the framebuffer with one blitter command,
    installs the real palette and presents the frame.
 
-Run `fheroes2 animated main menu` in Rider to keep the rendered framebuffer open,
+Run `fheroes2 main menu` in Rider to keep the rendered framebuffer open,
 or use the command line:
 
 ```powershell
@@ -381,6 +382,17 @@ asks the blitter to copy that sprite's rectangle, rather than rebuilding or
 copying the entire screen. The Rider configuration deliberately omits
 `--turbo`, so the animation runs at its real virtual speed until the window is
 closed. Automated tests use turbo mode and stop after 41 presented frames.
+
+The menu is interactive. Its 60 Hz timer tick polls the existing mouse and
+keyboard MMIO registers, which limits input latency to about 16.7 ms without
+keeping the CPU in a busy loop. The original `ADVMCO.ICN` pointer is composed
+over the current scene, while the framebuffer area under its previous position
+is restored from a cursor-free image. Hovered and pressed buttons use the
+original `BTNSHNGL.ICN` frames at offsets `+1` and `+2`. Releasing the left
+button over the same menu item prints the selected action; Quit and Escape
+stop the guest. The lantern advances every 15 UI ticks, preserving its 250 ms
+interval. Only changed button, cursor and lantern rectangles are sent through
+the blitter, followed by one display present.
 
 The blitter benchmark has CPU-only and accelerated builds generated from the
 same source. They draw identical ten-frame scenes, so their guest instruction

@@ -7,6 +7,7 @@
 #include "serialize.h"
 #include "settings.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -18,9 +19,12 @@ namespace
 {
 constexpr uint32_t icnHeaderSize = 6U;
 constexpr std::array<uint32_t, 5> menuButtonFrames{1U, 5U, 9U, 13U, 17U};
+constexpr std::array<const char*, 5> menuButtonNames{"New Game", "Load Game", "High Scores", "Credits", "Quit"};
+constexpr uint32_t menuButtonStateCount = 3U;
 constexpr uint32_t lanternFrameCount = 40U;
 constexpr uint32_t lanternAnimatedFrameCount = lanternFrameCount - 1U;
-constexpr uint32_t lanternFrameDelayMilliseconds = 250U;
+constexpr uint32_t uiTicksPerSecond = 60U;
+constexpr uint32_t lanternTicksPerFrame = uiTicksPerSecond / 4U;
 
 constexpr uintptr_t uartData = 0x10000000U;
 constexpr uintptr_t timerCyclesLow = 0x10001000U;
@@ -35,6 +39,12 @@ constexpr uintptr_t displayStride = 0x10002008U;
 constexpr uintptr_t framebufferAddress = 0x10002010U;
 constexpr uintptr_t paletteAddress = 0x10002014U;
 constexpr uintptr_t displayPresent = 0x10002018U;
+constexpr uintptr_t keyboardStatus = 0x10004000U;
+constexpr uintptr_t keyboardEvent = 0x10004004U;
+constexpr uintptr_t mouseX = 0x10004008U;
+constexpr uintptr_t mouseY = 0x1000400CU;
+constexpr uintptr_t mouseButtons = 0x10004010U;
+constexpr uintptr_t mouseSequence = 0x10004018U;
 
 constexpr uintptr_t blitterBase = 0x10005000U;
 constexpr uintptr_t blitterSource = blitterBase;
@@ -47,6 +57,12 @@ constexpr uintptr_t blitterCommand = blitterBase + 32U;
 constexpr uintptr_t blitterStatus = blitterBase + 36U;
 constexpr uint32_t blitterCommandCopy = 2U;
 constexpr uint32_t blitterStatusBusy = 1U;
+
+constexpr uint32_t keyboardCountMask = 0xFFU;
+constexpr uint32_t keyboardCodeMask = 0xFFFFU;
+constexpr uint32_t keyboardPressed = 1U << 16U;
+constexpr uint32_t keyEscape = 0x29U;
+constexpr uint32_t mouseButtonLeft = 1U;
 
 constexpr uint32_t mstatusMachineInterruptEnable = 1U << 3U;
 constexpr uint32_t mieMachineTimerInterruptEnable = 1U << 7U;
@@ -218,7 +234,7 @@ extern "C" void timerInterruptBody()
     setTimerCompare(nextTimerCompare);
 }
 
-bool startLanternTimer()
+bool startUiTimer()
 {
     const uint64_t frequency = readMmio64(timerFrequencyLow, timerFrequencyHigh);
     if (frequency == 0U)
@@ -226,7 +242,7 @@ bool startLanternTimer()
         return false;
     }
 
-    timerIntervalCycles = frequency * lanternFrameDelayMilliseconds / 1000U;
+    timerIntervalCycles = frequency / uiTicksPerSecond;
     if (timerIntervalCycles == 0U)
     {
         return false;
@@ -243,6 +259,13 @@ bool startLanternTimer()
     __asm__ volatile("csrs mie, %0" : : "r"(mieMachineTimerInterruptEnable) : "memory");
     __asm__ volatile("csrs mstatus, %0" : : "r"(mstatusMachineInterruptEnable) : "memory");
     return true;
+}
+
+void stopUiTimer()
+{
+    __asm__ volatile("csrc mstatus, %0" : : "r"(mstatusMachineInterruptEnable) : "memory");
+    __asm__ volatile("csrc mie, %0" : : "r"(mieMachineTimerInterruptEnable) : "memory");
+    setTimerCompare(UINT64_MAX);
 }
 
 void waitForBlitter()
@@ -292,6 +315,94 @@ bool copyRegionToFramebuffer(const fheroes2::Image& image, const fheroes2::Rect&
     return true;
 }
 
+bool copyImageRegionToFramebuffer(const fheroes2::Image& image, const fheroes2::Rect& sourceRegion,
+                                  const int32_t destinationX, const int32_t destinationY)
+{
+    if (sourceRegion.x < 0 || sourceRegion.y < 0 || sourceRegion.width <= 0 || sourceRegion.height <= 0 ||
+        sourceRegion.x + sourceRegion.width > image.width() || sourceRegion.y + sourceRegion.height > image.height() ||
+        destinationX < 0 || destinationY < 0 ||
+        destinationX + sourceRegion.width > static_cast<int32_t>(mmio32(displayWidth)) ||
+        destinationY + sourceRegion.height > static_cast<int32_t>(mmio32(displayHeight)))
+    {
+        return false;
+    }
+
+    const uint32_t sourceStride = static_cast<uint32_t>(image.width());
+    const uint32_t destinationStride = mmio32(displayStride);
+    const uintptr_t source = reinterpret_cast<uintptr_t>(image.image()) +
+                             static_cast<uint32_t>(sourceRegion.y) * sourceStride +
+                             static_cast<uint32_t>(sourceRegion.x);
+    const uintptr_t destination = mmio32(framebufferAddress) + static_cast<uint32_t>(destinationY) * destinationStride +
+                                  static_cast<uint32_t>(destinationX);
+
+    waitForBlitter();
+    mmio32(blitterSource) = source;
+    mmio32(blitterDestination) = destination;
+    mmio32(blitterSourceStride) = sourceStride;
+    mmio32(blitterDestinationStride) = destinationStride;
+    mmio32(blitterWidth) = static_cast<uint32_t>(sourceRegion.width);
+    mmio32(blitterHeight) = static_cast<uint32_t>(sourceRegion.height);
+    mmio32(blitterCommand) = blitterCommandCopy;
+    waitForBlitter();
+    return true;
+}
+
+fheroes2::Rect clippedCursorRegion(const fheroes2::Sprite& cursor, const int32_t x, const int32_t y,
+                                   const fheroes2::Image& screen)
+{
+    const int32_t width = x < screen.width() ? std::min(cursor.width(), screen.width() - x) : 0;
+    const int32_t height = y < screen.height() ? std::min(cursor.height(), screen.height() - y) : 0;
+    return {x, y, width, height};
+}
+
+bool drawCursorToFramebuffer(const fheroes2::Image& screen, const fheroes2::Sprite& cursor,
+                             fheroes2::Image& cursorBuffer, const int32_t x, const int32_t y)
+{
+    const fheroes2::Rect region = clippedCursorRegion(cursor, x, y, screen);
+    if (region.width <= 0 || region.height <= 0)
+    {
+        return false;
+    }
+
+    fheroes2::Copy(screen, region.x, region.y, cursorBuffer, 0, 0, region.width, region.height);
+    fheroes2::Blit(cursor, 0, 0, cursorBuffer, 0, 0, region.width, region.height);
+    return copyImageRegionToFramebuffer(cursorBuffer, {0, 0, region.width, region.height}, region.x, region.y);
+}
+
+int32_t hoveredButton(const std::array<fheroes2::Rect, menuButtonFrames.size()>& buttonAreas, const int32_t x,
+                      const int32_t y)
+{
+    for (std::size_t index = 0U; index < buttonAreas.size(); ++index)
+    {
+        const fheroes2::Rect& area = buttonAreas[index];
+        if (x >= area.x && y >= area.y && x < area.x + area.width && y < area.y + area.height)
+        {
+            return static_cast<int32_t>(index);
+        }
+    }
+    return -1;
+}
+
+bool escapePressed()
+{
+    while ((mmio32(keyboardStatus) & keyboardCountMask) != 0U)
+    {
+        const uint32_t event = mmio32(keyboardEvent);
+        if ((event & keyboardPressed) != 0U && (event & keyboardCodeMask) == keyEscape)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+void printMenuAction(const std::size_t buttonIndex)
+{
+    uartPuts("fheroes2 menu action: ");
+    uartPuts(menuButtonNames[buttonIndex]);
+    uartPuts("\n");
+}
+
 uint32_t checksum(const uint8_t* data, const std::size_t size)
 {
     uint32_t value = 0U;
@@ -333,8 +444,9 @@ int main()
     const std::vector<uint8_t> backgroundIcn = AGG::getDataFromAggFile("HEROES.ICN", false);
     const std::vector<uint8_t> buttonsIcn = AGG::getDataFromAggFile("BTNSHNGL.ICN", false);
     const std::vector<uint8_t> lanternIcn = AGG::getDataFromAggFile("SHNGANIM.ICN", false);
+    const std::vector<uint8_t> cursorIcn = AGG::getDataFromAggFile("ADVMCO.ICN", false);
     if (palette.size() != fheroes2::paletteSizeBytes || backgroundIcn.empty() || buttonsIcn.empty() ||
-        lanternIcn.empty())
+        lanternIcn.empty() || cursorIcn.empty())
     {
         uartPuts("fheroes2 menu render resources failed\n");
         return 1;
@@ -367,15 +479,60 @@ int main()
     drawSprite(lanternFrames[0], screen);
     drawSprite(lanternFrames[1], screen);
 
-    for (const uint32_t frame : menuButtonFrames)
+    std::array<std::array<fheroes2::Sprite, menuButtonStateCount>, menuButtonFrames.size()> buttonSprites;
+    std::array<fheroes2::Rect, menuButtonFrames.size()> buttonAreas;
+    std::array<uint32_t, menuButtonFrames.size()> buttonStates{};
+    for (std::size_t buttonIndex = 0U; buttonIndex < menuButtonFrames.size(); ++buttonIndex)
     {
-        fheroes2::Sprite button;
-        if (!decodeIcnFrame(buttonsIcn, frame, button))
+        for (uint32_t state = 0U; state < menuButtonStateCount; ++state)
         {
-            uartPuts("fheroes2 menu button decode failed\n");
-            return 1;
+            fheroes2::Sprite& button = buttonSprites[buttonIndex][state];
+            if (!decodeIcnFrame(buttonsIcn, menuButtonFrames[buttonIndex] + state, button))
+            {
+                uartPuts("fheroes2 menu button decode failed\n");
+                return 1;
+            }
         }
-        drawSprite(button, screen);
+
+        const fheroes2::Sprite& defaultButton = buttonSprites[buttonIndex][0];
+        int32_t left = defaultButton.x();
+        int32_t top = defaultButton.y();
+        int32_t right = defaultButton.x() + defaultButton.width();
+        int32_t bottom = defaultButton.y() + defaultButton.height();
+        for (uint32_t state = 1U; state < menuButtonStateCount; ++state)
+        {
+            const fheroes2::Sprite& button = buttonSprites[buttonIndex][state];
+            left = std::min(left, button.x());
+            top = std::min(top, button.y());
+            right = std::max(right, button.x() + button.width());
+            bottom = std::max(bottom, button.y() + button.height());
+        }
+        buttonAreas[buttonIndex] = {left, top, right - left, bottom - top};
+        drawSprite(defaultButton, screen);
+    }
+
+    fheroes2::Sprite cursor;
+    if (!decodeIcnFrame(cursorIcn, 0U, cursor))
+    {
+        uartPuts("fheroes2 menu cursor decode failed\n");
+        return 1;
+    }
+
+    fheroes2::Image cursorBuffer;
+    cursorBuffer._disableTransformLayer();
+    cursorBuffer.resize(cursor.width(), cursor.height());
+
+    int32_t currentMouseX = static_cast<int32_t>(mmio32(mouseX));
+    int32_t currentMouseY = static_cast<int32_t>(mmio32(mouseY));
+    uint32_t currentMouseButtons = mmio32(mouseButtons);
+    uint32_t previousMouseSequence = mmio32(mouseSequence);
+    int32_t pressedButton = -1;
+
+    const int32_t initialHoveredButton = hoveredButton(buttonAreas, currentMouseX, currentMouseY);
+    if (initialHoveredButton >= 0)
+    {
+        buttonStates[static_cast<std::size_t>(initialHoveredButton)] = 1U;
+        drawSprite(buttonSprites[static_cast<std::size_t>(initialHoveredButton)][1], screen);
     }
 
     const uint32_t imageChecksum = checksum(screen.image(), static_cast<std::size_t>(screen.width()) * screen.height());
@@ -384,9 +541,14 @@ int main()
     uartPuts("\n");
 
     copyToFramebuffer(screen);
+    if (!drawCursorToFramebuffer(screen, cursor, cursorBuffer, currentMouseX, currentMouseY))
+    {
+        uartPuts("fheroes2 menu initial cursor failed\n");
+        return 1;
+    }
     mmio32(displayPresent) = 1U;
 
-    if (!startLanternTimer())
+    if (!startUiTimer())
     {
         uartPuts("fheroes2 menu timer requires a fixed --mhz value\n");
         return 1;
@@ -402,15 +564,109 @@ int main()
         }
 
         ++renderedTick;
-        const uint32_t frameIndex = 1U + animationFrame % lanternAnimatedFrameCount;
-        ++animationFrame;
-        const fheroes2::Sprite& lantern = lanternFrames[frameIndex];
-        drawSprite(lantern, screen);
-        if (!copyRegionToFramebuffer(screen, {lantern.x(), lantern.y(), lantern.width(), lantern.height()}))
+
+        if (escapePressed())
         {
-            uartPuts("fheroes2 menu lantern region failed\n");
+            stopUiTimer();
+            uartPuts("fheroes2 menu action: Quit (Escape)\n");
+            return 0;
+        }
+
+        const uint32_t newMouseSequence = mmio32(mouseSequence);
+        const bool inputChanged = newMouseSequence != previousMouseSequence;
+        const bool animateLantern = renderedTick % lanternTicksPerFrame == 0U;
+        if (!inputChanged && !animateLantern)
+        {
+            continue;
+        }
+
+        const fheroes2::Rect previousCursorRegion = clippedCursorRegion(cursor, currentMouseX, currentMouseY, screen);
+        if (!copyRegionToFramebuffer(screen, previousCursorRegion))
+        {
+            stopUiTimer();
+            uartPuts("fheroes2 menu cursor restore failed\n");
+            return 1;
+        }
+
+        if (animateLantern)
+        {
+            const uint32_t frameIndex = 1U + animationFrame % lanternAnimatedFrameCount;
+            ++animationFrame;
+            const fheroes2::Sprite& lantern = lanternFrames[frameIndex];
+            drawSprite(lantern, screen);
+            if (!copyRegionToFramebuffer(screen, {lantern.x(), lantern.y(), lantern.width(), lantern.height()}))
+            {
+                stopUiTimer();
+                uartPuts("fheroes2 menu lantern region failed\n");
+                return 1;
+            }
+        }
+
+        int32_t selectedButton = -1;
+        if (inputChanged)
+        {
+            const uint32_t previousMouseButtons = currentMouseButtons;
+            currentMouseX = static_cast<int32_t>(mmio32(mouseX));
+            currentMouseY = static_cast<int32_t>(mmio32(mouseY));
+            currentMouseButtons = mmio32(mouseButtons);
+            previousMouseSequence = newMouseSequence;
+
+            const int32_t hovered = hoveredButton(buttonAreas, currentMouseX, currentMouseY);
+            const bool wasLeftDown = (previousMouseButtons & mouseButtonLeft) != 0U;
+            const bool isLeftDown = (currentMouseButtons & mouseButtonLeft) != 0U;
+            if (!wasLeftDown && isLeftDown)
+            {
+                pressedButton = hovered;
+            }
+            else if (wasLeftDown && !isLeftDown)
+            {
+                if (pressedButton >= 0 && pressedButton == hovered)
+                {
+                    selectedButton = pressedButton;
+                }
+                pressedButton = -1;
+            }
+
+            for (std::size_t buttonIndex = 0U; buttonIndex < buttonSprites.size(); ++buttonIndex)
+            {
+                uint32_t state = 0U;
+                if (static_cast<int32_t>(buttonIndex) == hovered)
+                {
+                    state = isLeftDown && pressedButton == hovered ? 2U : 1U;
+                }
+
+                if (buttonStates[buttonIndex] == state)
+                {
+                    continue;
+                }
+
+                buttonStates[buttonIndex] = state;
+                drawSprite(buttonSprites[buttonIndex][state], screen);
+                if (!copyRegionToFramebuffer(screen, buttonAreas[buttonIndex]))
+                {
+                    stopUiTimer();
+                    uartPuts("fheroes2 menu button update failed\n");
+                    return 1;
+                }
+            }
+        }
+
+        if (!drawCursorToFramebuffer(screen, cursor, cursorBuffer, currentMouseX, currentMouseY))
+        {
+            stopUiTimer();
+            uartPuts("fheroes2 menu cursor update failed\n");
             return 1;
         }
         mmio32(displayPresent) = 1U;
+
+        if (selectedButton >= 0)
+        {
+            printMenuAction(static_cast<std::size_t>(selectedButton));
+            if (static_cast<std::size_t>(selectedButton) == menuButtonNames.size() - 1U)
+            {
+                stopUiTimer();
+                return 0;
+            }
+        }
     }
 }

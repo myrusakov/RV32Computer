@@ -10,7 +10,7 @@
 
 namespace
 {
-constexpr std::string_view requiredResources[]{"HEROES.ICN", "BTNSHNGL.ICN", "SHNGANIM.ICN", "KB.PAL"};
+constexpr std::string_view requiredResources[]{"HEROES.ICN", "BTNSHNGL.ICN", "SHNGANIM.ICN", "ADVMCO.ICN", "KB.PAL"};
 
 void uartPutCharacter(const char character)
 {
