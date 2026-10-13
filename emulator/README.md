@@ -66,6 +66,7 @@ the shared run configurations in the next menu:
 - `fheroes2 AGG FAT32`;
 - `fheroes2 resource initialization`;
 - `fheroes2 real menu assets`;
+- `fheroes2 static main menu`;
 - `Input RV32I`;
 - `Framebuffer RV32IM`.
 
@@ -345,6 +346,36 @@ In Rider, reload CMake after placing or selecting the archive and run
 resource found inside the emulated FAT32 storage. This verifies the complete
 host-file to FAT32 to RV32 to fheroes2 path, but does not decode or draw the ICN
 images yet.
+
+The next target renders the first genuine Heroes II frame. It compiles the
+original fheroes2 `image_tool.cpp` ICN decoder, `image.cpp` drawing operations
+and `image_palette.cpp` palette handling for RV32. Small compile-only SDL
+headers expose the types used by unrelated host image-loading functions; those
+functions are removed by section garbage collection, so SDL is neither linked
+nor emulated. The guest then:
+
+1. loads `KB.PAL`, `HEROES.ICN` and `BTNSHNGL.ICN` through the emulated FAT32
+   filesystem and the original AGG implementation;
+2. decodes the background and button frames with `decodeICNSprite`;
+3. composes the same background and frame indices used by
+   `drawMainMenuScreen` into a 640 x 480 indexed image;
+4. copies the completed image into the framebuffer with one blitter command,
+   installs the real palette and presents the frame.
+
+Run `fheroes2 static main menu` in Rider to keep the rendered framebuffer open,
+or use the command line:
+
+```powershell
+cmake --build cmake-build-release --target riscv32-fheroes2-menu-render-test
+cmake-build-release/riscv32-emulator.exe `
+  cmake-build-release/guest/fheroes2-menu-render-test.elf `
+  --disk cmake-build-release/guest/fheroes2-data.img `
+  --mhz 10 --turbo --stats --window
+```
+
+This is deliberately a static rendering target. `SHNGANIM.ICN` is already
+available in the generated disk image, but timer-driven lantern animation is
+the next milestone.
 
 The blitter benchmark has CPU-only and accelerated builds generated from the
 same source. They draw identical ten-frame scenes, so their guest instruction
