@@ -97,10 +97,12 @@ the C++ runtime and hardware-facing storage implementation.
 Selecting `fheroes2 RV32` and pressing Run first builds
 `guest/fheroes2.elf`, rebuilding only changed fheroes2 sources, and then starts
 the host emulator with `guest/fheroes2-data.img` as its SD-card image. The
-current port milestone mounts FAT32 and initializes the original fheroes2 AGG
-resource code. It intentionally does not duplicate a game menu; original game
-source files will be added to the port manifest until the regular fheroes2
-game loop replaces this bootstrap.
+current port milestone mounts FAT32, initializes the original fheroes2 AGG
+resource code and palette, and calls the game's own `drawMainMenuScreen()`.
+`Display` is backed by the RV32 indexed framebuffer: the platform backend
+uploads the palette, copies the completed frame with the blitter and writes the
+`PRESENT` register. The run configuration opens the framebuffer window and
+keeps the final frame visible until the window is closed.
 
 ## Bare-metal C++ runtime
 

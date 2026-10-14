@@ -325,7 +325,7 @@ if(RISCV_GUEST_COMPILER)
                 ${FHEROES2_RV32_PORT_INCLUDE_DIRECTORIES}
                 ${RISCV32_GUEST_TOOLCHAIN_ROOT}/include
                 ${CMAKE_CURRENT_SOURCE_DIR}/guest
-            OPTIONS ${FHEROES2_IMAGE_BENCHMARK_OPTIONS} -DRV32_ENABLE_FILESYSTEM=1
+            OPTIONS ${FHEROES2_IMAGE_BENCHMARK_OPTIONS} -DRV32_ENABLE_FILESYSTEM=1 -DFHEROES2_PLATFORM_RV32=1
             LIBRARIES ${FHEROES2_IMAGE_BENCHMARK_LIBRARIES})
         add_dependencies(riscv32-fheroes2 riscv32-fheroes2-data-image)
     elseif(NOT EXISTS "${FHEROES2_RV32_PORT_MANIFEST}")
@@ -662,16 +662,17 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
     if(TARGET riscv32-fheroes2)
         add_dependencies(riscv32-tests riscv32-fheroes2)
         add_test(
-            NAME riscv32-fheroes2-bootstrap
+            NAME riscv32-fheroes2-original-main-menu
             COMMAND riscv32-emulator
                 ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2.elf
                 --disk ${RISCV32_FHEROES2_DATA_IMAGE}
                 --mhz unlimited
                 --max-instructions 100000000
                 --stats
+                --framebuffer-dump ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2-original-main-menu.ppm
         )
-        set_tests_properties(riscv32-fheroes2-bootstrap PROPERTIES
-            PASS_REGULAR_EXPRESSION "fheroes2 RV32 platform ready"
+        set_tests_properties(riscv32-fheroes2-original-main-menu PROPERTIES
+            PASS_REGULAR_EXPRESSION "fheroes2 RV32 original main menu ready"
             TIMEOUT 30
         )
     endif()
