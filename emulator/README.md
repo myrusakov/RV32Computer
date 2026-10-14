@@ -102,8 +102,8 @@ unchanged reruns do not rebuild the whole port. Use the Release profile for
 normal play and measurements: the unoptimized Debug guest intentionally needs
 far more emulated instructions before its first frame. The
 current port milestone mounts FAT32, initializes the original fheroes2 AGG
-resource code and palette, and runs the game's own `Game::MainMenu()` and
-`Game::NewGame()` loops.
+resource code and palette, and runs the game's own `Game::MainMenu()`,
+`Game::NewGame()` and `Dialog::SelectScenario()` loops.
 Its original buttons, cursor, hover/pressed states and lantern animation are
 used. The RV32 `LocalEvent` backend converts USB HID key codes and the existing
 mouse MMIO registers into normal fheroes2 input events, while the engine timing
@@ -118,8 +118,10 @@ keys are available alongside mouse input.
 Audio, first-run dialogs, settings, right-click help and the editor are
 temporarily omitted from the RV32 menu build until their platform dependencies
 are ported. New Game opens the original game-type dialog; Cancel returns to the
-main menu, while Standard Game calls `Game::NewStandard()` and currently stops
-at the boundary of the original scenario selector. The other game-type buttons
+main menu, while Standard Game opens the original scenario list. The data image
+contains every `.MP2` map found in `fheroes2/maps`; its FAT32 directory grows to
+as many clusters as the map list requires. Selecting a map currently stops at
+the boundary of the original scenario setup screen. The other game-type buttons
 remain visible but disabled until their modes are ported.
 
 ## Bare-metal C++ runtime

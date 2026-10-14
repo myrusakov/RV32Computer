@@ -14,13 +14,35 @@ extern "C"
 
 namespace
 {
-[[noreturn]] void runtimeFailure(const char* message)
+void runtimeWrite(const char* message)
 {
     volatile uint32_t* const uart = reinterpret_cast<volatile uint32_t*>(0x10000000u);
     while (*message != '\0')
     {
         *uart = static_cast<uint8_t>(*message++);
     }
+}
+
+void runtimeWriteUnsigned(uint32_t value)
+{
+    char digits[10];
+    size_t count = 0U;
+    do
+    {
+        digits[count++] = static_cast<char>('0' + value % 10U);
+        value /= 10U;
+    } while (value != 0U);
+
+    volatile uint32_t* const uart = reinterpret_cast<volatile uint32_t*>(0x10000000u);
+    while (count != 0U)
+    {
+        *uart = static_cast<uint8_t>(digits[--count]);
+    }
+}
+
+[[noreturn]] void runtimeFailure(const char* message)
+{
+    runtimeWrite(message);
     __asm__ volatile("ebreak");
     for (;;)
     {
@@ -77,7 +99,16 @@ extern "C" [[noreturn]] void abort()
     runtimeFailure("C++ abort\n");
 }
 
-extern "C" [[noreturn]] void __assert_func(const char*, int, const char*, const char*)
+extern "C" [[noreturn]] void __assert_func(const char* file, const int line, const char* function,
+                                           const char* expression)
 {
-    runtimeFailure("C++ assertion failed\n");
+    runtimeWrite("C++ assertion failed: ");
+    runtimeWrite(expression);
+    runtimeWrite(" at ");
+    runtimeWrite(file);
+    runtimeWrite(":");
+    runtimeWriteUnsigned(static_cast<uint32_t>(line));
+    runtimeWrite(" in ");
+    runtimeWrite(function);
+    runtimeFailure("\n");
 }

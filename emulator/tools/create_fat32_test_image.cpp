@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -251,32 +252,73 @@ bool readFile(const std::string& path, std::vector<uint8_t>& contents)
     return true;
 }
 
-bool makeFatShortName(const std::string& path, std::string& shortName)
+bool makeFatShortName(const std::string& path, const std::vector<ImportedMap>& existingMaps, std::string& shortName)
 {
     const std::size_t separator = path.find_last_of("/\\");
     const std::string filename = path.substr(separator == std::string::npos ? 0U : separator + 1U);
     const std::size_t dot = filename.find_last_of('.');
     const std::string base = filename.substr(0U, dot);
     const std::string extension = dot == std::string::npos ? std::string{} : filename.substr(dot + 1U);
-    if (base.empty() || base.size() > 8U || extension.size() > 3U)
+    if (base.empty() || extension.size() > 3U)
     {
         std::cerr << "Map filename is not FAT 8.3 compatible: " << filename << '\n';
         return false;
     }
 
-    shortName.assign(11U, ' ');
-    for (std::size_t i = 0U; i < base.size(); ++i)
+    const auto uppercaseAscii = [](std::string text)
     {
-        const char character = base[i];
-        shortName[i] = character >= 'a' && character <= 'z' ? static_cast<char>(character - ('a' - 'A')) : character;
-    }
-    for (std::size_t i = 0U; i < extension.size(); ++i)
+        for (char& character : text)
+        {
+            if (character >= 'a' && character <= 'z')
+            {
+                character = static_cast<char>(character - ('a' - 'A'));
+            }
+        }
+        return text;
+    };
+
+    const std::string uppercaseBase = uppercaseAscii(base);
+    const std::string uppercaseExtension = uppercaseAscii(extension);
+    const auto makeCandidate = [&uppercaseExtension](const std::string_view candidateBase)
     {
-        const char character = extension[i];
-        shortName[8U + i] =
-            character >= 'a' && character <= 'z' ? static_cast<char>(character - ('a' - 'A')) : character;
+        std::string candidate(11U, ' ');
+        candidate.replace(0U, candidateBase.size(), candidateBase);
+        candidate.replace(8U, uppercaseExtension.size(), uppercaseExtension);
+        return candidate;
+    };
+    const auto isUsed = [&existingMaps](const std::string& candidate)
+    {
+        return std::any_of(existingMaps.begin(), existingMaps.end(),
+                           [&candidate](const ImportedMap& map) { return map.shortName == candidate; });
+    };
+
+    if (uppercaseBase.size() <= 8U)
+    {
+        shortName = makeCandidate(uppercaseBase);
+        if (!isUsed(shortName))
+        {
+            return true;
+        }
     }
-    return true;
+
+    for (uint32_t aliasIndex = 1U; aliasIndex < 1000000U; ++aliasIndex)
+    {
+        const std::string suffix = "~" + std::to_string(aliasIndex);
+        if (suffix.size() >= 8U)
+        {
+            break;
+        }
+
+        const std::string aliasBase = uppercaseBase.substr(0U, 8U - suffix.size()) + suffix;
+        shortName = makeCandidate(aliasBase);
+        if (!isUsed(shortName))
+        {
+            return true;
+        }
+    }
+
+    std::cerr << "Cannot generate a unique FAT short name for map: " << filename << '\n';
+    return false;
 }
 
 bool validateImportedAgg(const std::vector<uint8_t>& archive)
@@ -410,7 +452,8 @@ void createFileSystemInformation(std::vector<uint8_t>& image, const uint32_t add
 }
 
 void createAllocationTables(std::vector<uint8_t>& image, const uint32_t heroes2ClusterCount,
-                            const uint32_t mapsDirectoryCluster, const std::vector<ImportedMap>& maps)
+                            const uint32_t mapsDirectoryCluster, const uint32_t mapsDirectoryClusterCount,
+                            const std::vector<ImportedMap>& maps)
 {
     for (uint32_t fatIndex = 0U; fatIndex < FAT_COUNT; ++fatIndex)
     {
@@ -431,7 +474,12 @@ void createAllocationTables(std::vector<uint8_t>& image, const uint32_t heroes2C
         }
         if (!maps.empty())
         {
-            writeFatEntry(image, fatIndex, mapsDirectoryCluster, 0x0fffffffU);
+            for (uint32_t i = 0U; i < mapsDirectoryClusterCount; ++i)
+            {
+                const uint32_t cluster = mapsDirectoryCluster + i;
+                writeFatEntry(image, fatIndex, cluster,
+                              i + 1U < mapsDirectoryClusterCount ? cluster + 1U : 0x0fffffffU);
+            }
             for (const ImportedMap& map : maps)
             {
                 const uint32_t clusterCount = clusterCountForSize(map.contents.size());
@@ -533,7 +581,7 @@ int main(const int argc, char** const argv)
         {
             ImportedMap map;
             map.path = argv[index + 1];
-            if (!makeFatShortName(map.path, map.shortName) || !readFile(map.path, map.contents))
+            if (!makeFatShortName(map.path, maps, map.shortName) || !readFile(map.path, map.contents))
             {
                 return 1;
             }
@@ -558,8 +606,9 @@ int main(const int argc, char** const argv)
 
     const uint32_t heroes2ClusterCount = clusterCountForSize(heroes2Agg.size());
     const uint32_t mapsDirectoryCluster = maps.empty() ? 0U : HEROES2_AGG_FILE_CLUSTER + heroes2ClusterCount;
-    uint32_t nextFreeCluster =
-        maps.empty() ? HEROES2_AGG_FILE_CLUSTER + heroes2ClusterCount : mapsDirectoryCluster + 1U;
+    const uint32_t mapsDirectoryClusterCount = maps.empty() ? 0U : clusterCountForSize((maps.size() + 2U) * 32U);
+    uint32_t nextFreeCluster = maps.empty() ? HEROES2_AGG_FILE_CLUSTER + heroes2ClusterCount
+                                            : mapsDirectoryCluster + mapsDirectoryClusterCount;
     for (ImportedMap& map : maps)
     {
         map.firstCluster = nextFreeCluster;
@@ -575,16 +624,10 @@ int main(const int argc, char** const argv)
                   << " MiB FAT32 image\n";
         return 1;
     }
-    if (maps.size() + 2U > SECTOR_SIZE / 32U)
-    {
-        std::cerr << "Too many maps for the single-cluster MAPS directory\n";
-        return 1;
-    }
-
     std::vector<uint8_t> image(static_cast<std::size_t>(TOTAL_SECTORS) * SECTOR_SIZE, 0U);
     createBootSector(image);
     createFileSystemInformation(image, additionalAllocatedClusterCount, nextFreeCluster);
-    createAllocationTables(image, heroes2ClusterCount, mapsDirectoryCluster, maps);
+    createAllocationTables(image, heroes2ClusterCount, mapsDirectoryCluster, mapsDirectoryClusterCount, maps);
     createRootDirectory(image, mapsDirectoryCluster);
     createDataDirectory(image, static_cast<uint32_t>(syntheticAgg.size()), static_cast<uint32_t>(heroes2Agg.size()));
     createMapsDirectory(image, mapsDirectoryCluster, maps);

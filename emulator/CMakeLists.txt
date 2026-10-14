@@ -351,12 +351,11 @@ if(RISCV_GUEST_COMPILER)
         "Path to the user's original HEROES2.AGG for RV32 menu tests")
     set(RISCV32_FHEROES2_DATA_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2-data.img)
     if(EXISTS "${RISCV32_HEROES2_AGG}")
-        set(RISCV32_HEROES2_MENU_MAPS
-            ${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/THEOTHER.MP2
-            ${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/SLUGFEST.MP2
-            ${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/RIVER.MP2
-            ${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/THECLEAR.MP2
-            ${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/PANDAMON.MP2)
+        file(GLOB RISCV32_HEROES2_MENU_MAPS CONFIGURE_DEPENDS
+            "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/*.MP2"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/*.mp2")
+        list(REMOVE_DUPLICATES RISCV32_HEROES2_MENU_MAPS)
+        list(SORT RISCV32_HEROES2_MENU_MAPS)
         set(RISCV32_HEROES2_MENU_MAP_ARGUMENTS)
         foreach(map_path IN LISTS RISCV32_HEROES2_MENU_MAPS)
             list(APPEND RISCV32_HEROES2_MENU_MAP_ARGUMENTS --map ${map_path})
