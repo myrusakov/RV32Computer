@@ -66,6 +66,7 @@ the shared run configurations in the next menu:
 - `fheroes2 AGG FAT32`;
 - `fheroes2 resource initialization`;
 - `fheroes2 real menu assets`;
+- `fheroes2 RV32`;
 - `fheroes2 main menu`;
 - `Input RV32I`;
 - `Framebuffer RV32IM`.
@@ -85,6 +86,21 @@ use the title-cased shared configurations above to run a guest.
 The bug button debugs the host-side emulator. Guest RISC-V instructions are
 currently interpreted, so ordinary Rider breakpoints cannot yet stop inside
 the guest C or assembly sources.
+
+### Integrated fheroes2 RV32 build
+
+`fheroes2 RV32` is the port executable rather than another UI demonstration.
+Its source manifest and RV32 entry point live in the `fheroes2` submodule on
+the `rv32-port` branch. The emulator project supplies only bare-metal startup,
+the C++ runtime and hardware-facing storage implementation.
+
+Selecting `fheroes2 RV32` and pressing Run first builds
+`guest/fheroes2.elf`, rebuilding only changed fheroes2 sources, and then starts
+the host emulator with `guest/fheroes2-data.img` as its SD-card image. The
+current port milestone mounts FAT32 and initializes the original fheroes2 AGG
+resource code. It intentionally does not duplicate a game menu; original game
+source files will be added to the port manifest until the regular fheroes2
+game loop replaces this bootstrap.
 
 ## Bare-metal C++ runtime
 

@@ -306,6 +306,32 @@ if(RISCV_GUEST_COMPILER)
             "copy it there or set RISCV32_HEROES2_AGG to enable the real menu-asset test")
     endif()
 
+    set(FHEROES2_RV32_PORT_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/cmake/rv32_port.cmake")
+    if(TARGET riscv32-fheroes2-data-image AND EXISTS "${FHEROES2_RV32_PORT_MANIFEST}")
+        include("${FHEROES2_RV32_PORT_MANIFEST}")
+        riscv32_add_guest(riscv32-fheroes2 fheroes2 rv32i
+            HOSTED_CXX
+            COMPILER ${RISCV_GUEST_CXX_COMPILER}
+            LINKER_SCRIPT guest/ram_linker.ld
+            SOURCES
+                ${FHEROES2_RV32_PORT_SOURCES}
+                guest/cpp_runtime.cpp
+                guest/heap.cpp
+                guest/newlib_stubs.cpp
+                guest/filesystem.c
+                guest/fat32.c
+                guest/block_storage.c
+            INCLUDE_DIRECTORIES
+                ${FHEROES2_RV32_PORT_INCLUDE_DIRECTORIES}
+                ${RISCV32_GUEST_TOOLCHAIN_ROOT}/include
+                ${CMAKE_CURRENT_SOURCE_DIR}/guest
+            OPTIONS ${FHEROES2_IMAGE_BENCHMARK_OPTIONS} -DRV32_ENABLE_FILESYSTEM=1
+            LIBRARIES ${FHEROES2_IMAGE_BENCHMARK_LIBRARIES})
+        add_dependencies(riscv32-fheroes2 riscv32-fheroes2-data-image)
+    elseif(NOT EXISTS "${FHEROES2_RV32_PORT_MANIFEST}")
+        message(STATUS "fheroes2 RV32 port manifest was not found; riscv32-fheroes2 is unavailable")
+    endif()
+
     riscv32_add_guest(riscv32-fat32-demo fat32-demo rv32i
         SOURCES guest/fat32_demo.c guest/fat32.c guest/block_storage.c)
     add_dependencies(riscv32-fat32-demo riscv32-fat32-test-image)
@@ -630,6 +656,23 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
         set_tests_properties(riscv32-fheroes2-resource-init-test PROPERTIES
             PASS_REGULAR_EXPRESSION "fheroes2 Settings and AGG initialization OK"
             TIMEOUT 20
+        )
+    endif()
+
+    if(TARGET riscv32-fheroes2)
+        add_dependencies(riscv32-tests riscv32-fheroes2)
+        add_test(
+            NAME riscv32-fheroes2-bootstrap
+            COMMAND riscv32-emulator
+                ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2.elf
+                --disk ${RISCV32_FHEROES2_DATA_IMAGE}
+                --mhz unlimited
+                --max-instructions 100000000
+                --stats
+        )
+        set_tests_properties(riscv32-fheroes2-bootstrap PROPERTIES
+            PASS_REGULAR_EXPRESSION "fheroes2 RV32 platform ready"
+            TIMEOUT 30
         )
     endif()
 
