@@ -96,13 +96,29 @@ the C++ runtime and hardware-facing storage implementation.
 
 Selecting `fheroes2 RV32` and pressing Run first builds
 `guest/fheroes2.elf`, rebuilding only changed fheroes2 sources, and then starts
-the host emulator with `guest/fheroes2-data.img` as its SD-card image. The
+the host emulator with `guest/fheroes2-data.img` as its SD-card image. Sources
+are compiled as separate cached objects, so Rider shows per-file progress and
+unchanged reruns do not rebuild the whole port. Use the Release profile for
+normal play and measurements: the unoptimized Debug guest intentionally needs
+far more emulated instructions before its first frame. The
 current port milestone mounts FAT32, initializes the original fheroes2 AGG
-resource code and palette, and calls the game's own `drawMainMenuScreen()`.
-`Display` is backed by the RV32 indexed framebuffer: the platform backend
-uploads the palette, copies the completed frame with the blitter and writes the
-`PRESENT` register. The run configuration opens the framebuffer window and
-keeps the final frame visible until the window is closed.
+resource code and palette, and runs the game's own `Game::MainMenu()` loop.
+Its original buttons, cursor, hover/pressed states and lantern animation are
+used. The RV32 `LocalEvent` backend converts USB HID key codes and the existing
+mouse MMIO registers into normal fheroes2 input events, while the engine timing
+classes read the virtual microsecond timer. `Display` is backed by the RV32
+indexed framebuffer: the platform backend uploads the palette, copies changed
+render regions with the blitter and writes the `PRESENT` register. Idle menu
+iterations arm the machine timer and execute `WFI`, so waiting time appears as
+idle cycles instead of fabricated guest instructions. The run
+configuration opens the framebuffer window; the default N/L/H/C/Q and Escape
+keys are available alongside mouse input.
+
+Audio, first-run dialogs, settings, right-click help and the editor are
+temporarily omitted from the RV32 main-menu build until their platform
+dependencies are ported. Selecting an available menu entry currently returns
+that original `GameMode` to the RV32 bootstrap and ends the guest; dispatching
+`NEW_GAME` into the original next screen is the following integration step.
 
 ## Bare-metal C++ runtime
 

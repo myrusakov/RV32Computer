@@ -84,7 +84,7 @@ endif()
 
 if(RISCV_GUEST_COMPILER)
     function(riscv32_add_guest target_name output_name guest_isa)
-        cmake_parse_arguments(GUEST "HOSTED_CXX" "COMPILER;LINKER_SCRIPT" "SOURCES;OPTIONS;INCLUDE_DIRECTORIES;LIBRARIES" ${ARGN})
+        cmake_parse_arguments(GUEST "HOSTED_CXX;INCREMENTAL" "COMPILER;LINKER_SCRIPT" "SOURCES;OPTIONS;INCLUDE_DIRECTORIES;LIBRARIES" ${ARGN})
         if(NOT GUEST_SOURCES)
             message(FATAL_ERROR "riscv32_add_guest(${target_name}) requires SOURCES")
         endif()
@@ -123,31 +123,105 @@ if(RISCV_GUEST_COMPILER)
 
         set(output_path ${CMAKE_CURRENT_BINARY_DIR}/guest/${output_name}.elf)
         set(temp_path ${CMAKE_CURRENT_BINARY_DIR}/guest/tmp/${output_name})
-        add_custom_command(
-            OUTPUT ${output_path}
-            COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/guest
-            COMMAND ${CMAKE_COMMAND} -E make_directory ${temp_path}
-            COMMAND ${CMAKE_COMMAND} -E env
-                TMP=${temp_path}
-                TEMP=${temp_path}
-                ${guest_compiler}
-                ${RISCV_GUEST_TARGET_OPTIONS}
-                -march=${guest_isa} -mabi=ilp32 -mcmodel=medany -msmall-data-limit=0
-                ${RISCV32_GUEST_OPTIMIZATION}
-                ${guest_language_options} -fno-pic -fno-pie -nostdlib
-                -ffunction-sections -fdata-sections
-                ${guest_include_options}
-                ${GUEST_OPTIONS}
-                -Wl,--gc-sections -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/guest/${output_name}.map
-                -T ${guest_linker_script}
+
+        if(GUEST_INCREMENTAL)
+            set(guest_object_directory ${temp_path}/objects)
+            set(guest_compile_sources
                 ${CMAKE_CURRENT_SOURCE_DIR}/guest/start.S
                 ${CMAKE_CURRENT_SOURCE_DIR}/guest/runtime.S
-                ${guest_source_paths}
-                ${GUEST_LIBRARIES}
-                -o ${output_path}
-            DEPENDS ${guest_linker_script} guest/start.S guest/runtime.S ${guest_source_paths}
-            VERBATIM
-        )
+                ${guest_source_paths})
+            set(guest_object_paths)
+            set(guest_source_index 0)
+
+            if(CMAKE_GENERATOR MATCHES "Ninja")
+                set_property(GLOBAL PROPERTY JOB_POOLS rv32_guest_compile=4)
+                set(guest_job_pool_options JOB_POOL rv32_guest_compile)
+            else()
+                set(guest_job_pool_options)
+            endif()
+
+            foreach(guest_source IN LISTS guest_compile_sources)
+                get_filename_component(guest_source_name ${guest_source} NAME)
+                set(guest_object ${guest_object_directory}/${guest_source_index}-${guest_source_name}.o)
+                set(guest_depfile ${guest_object}.d)
+                set(guest_object_temp ${temp_path}/compiler-${guest_source_index})
+
+                add_custom_command(
+                    OUTPUT ${guest_object}
+                    COMMAND ${CMAKE_COMMAND} -E make_directory ${guest_object_directory}
+                    COMMAND ${CMAKE_COMMAND} -E make_directory ${guest_object_temp}
+                    COMMAND ${CMAKE_COMMAND} -E env
+                        TMP=${guest_object_temp}
+                        TEMP=${guest_object_temp}
+                        ${guest_compiler}
+                        ${RISCV_GUEST_TARGET_OPTIONS}
+                        -march=${guest_isa} -mabi=ilp32 -mcmodel=medany -msmall-data-limit=0
+                        ${RISCV32_GUEST_OPTIMIZATION}
+                        ${guest_language_options} -fno-pic -fno-pie -nostdlib
+                        -ffunction-sections -fdata-sections
+                        ${guest_include_options}
+                        ${GUEST_OPTIONS}
+                        -MMD -MF ${guest_depfile}
+                        -c ${guest_source}
+                        -o ${guest_object}
+                    DEPENDS ${guest_source}
+                    DEPFILE ${guest_depfile}
+                    COMMENT "Compiling RV32 guest ${guest_source_name}"
+                    ${guest_job_pool_options}
+                    VERBATIM
+                )
+
+                list(APPEND guest_object_paths ${guest_object})
+                math(EXPR guest_source_index "${guest_source_index} + 1")
+            endforeach()
+
+            add_custom_command(
+                OUTPUT ${output_path}
+                COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/guest
+                COMMAND ${CMAKE_COMMAND} -E env
+                    TMP=${temp_path}
+                    TEMP=${temp_path}
+                    ${guest_compiler}
+                    ${RISCV_GUEST_TARGET_OPTIONS}
+                    -march=${guest_isa} -mabi=ilp32 -mcmodel=medany -msmall-data-limit=0
+                    -fno-pic -fno-pie -nostdlib
+                    -Wl,--gc-sections -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/guest/${output_name}.map
+                    -T ${guest_linker_script}
+                    ${guest_object_paths}
+                    ${GUEST_LIBRARIES}
+                    -o ${output_path}
+                DEPENDS ${guest_linker_script} ${guest_object_paths}
+                COMMENT "Linking RV32 guest ${output_name}.elf"
+                VERBATIM
+            )
+        else()
+            add_custom_command(
+                OUTPUT ${output_path}
+                COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/guest
+                COMMAND ${CMAKE_COMMAND} -E make_directory ${temp_path}
+                COMMAND ${CMAKE_COMMAND} -E env
+                    TMP=${temp_path}
+                    TEMP=${temp_path}
+                    ${guest_compiler}
+                    ${RISCV_GUEST_TARGET_OPTIONS}
+                    -march=${guest_isa} -mabi=ilp32 -mcmodel=medany -msmall-data-limit=0
+                    ${RISCV32_GUEST_OPTIMIZATION}
+                    ${guest_language_options} -fno-pic -fno-pie -nostdlib
+                    -ffunction-sections -fdata-sections
+                    ${guest_include_options}
+                    ${GUEST_OPTIONS}
+                    -Wl,--gc-sections -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/guest/${output_name}.map
+                    -T ${guest_linker_script}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/guest/start.S
+                    ${CMAKE_CURRENT_SOURCE_DIR}/guest/runtime.S
+                    ${guest_source_paths}
+                    ${GUEST_LIBRARIES}
+                    -o ${output_path}
+                DEPENDS ${guest_linker_script} guest/start.S guest/runtime.S ${guest_source_paths}
+                COMMENT "Compiling and linking RV32 guest ${output_name}.elf"
+                VERBATIM
+            )
+        endif()
         add_custom_target(${target_name} DEPENDS ${output_path})
     endfunction()
 
@@ -309,8 +383,8 @@ if(RISCV_GUEST_COMPILER)
     set(FHEROES2_RV32_PORT_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/cmake/rv32_port.cmake")
     if(TARGET riscv32-fheroes2-data-image AND EXISTS "${FHEROES2_RV32_PORT_MANIFEST}")
         include("${FHEROES2_RV32_PORT_MANIFEST}")
-        riscv32_add_guest(riscv32-fheroes2 fheroes2 rv32i
-            HOSTED_CXX
+        riscv32_add_guest(riscv32-fheroes2 fheroes2 rv32i_zicsr
+            HOSTED_CXX INCREMENTAL
             COMPILER ${RISCV_GUEST_CXX_COMPILER}
             LINKER_SCRIPT guest/ram_linker.ld
             SOURCES
