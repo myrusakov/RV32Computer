@@ -25,6 +25,14 @@ constexpr std::array<uint32_t, 4> newGameButtonFrames{0U, 2U, 4U, 6U};
 constexpr std::array<const char*, 4> newGameButtonNames{"Standard Game", "Campaign Game", "Multi-Player Game",
                                                         "Cancel"};
 constexpr uint32_t newGameButtonStateCount = 2U;
+constexpr std::array<const char*, 3> scenarioButtonNames{"Select", "Okay", "Cancel"};
+constexpr uint32_t scenarioButtonStateCount = 2U;
+constexpr std::array<uint32_t, 5> scenarioDifficultyOffsets{8U, 85U, 161U, 238U, 315U};
+constexpr std::size_t maximumMapCount = 5U;
+constexpr std::size_t mapSelectionButtonCount = 6U;
+constexpr std::size_t requestSpriteCount = 40U;
+constexpr uint32_t fontGlyphCount = 96U;
+using FontSprites = std::array<fheroes2::Sprite, fontGlyphCount>;
 constexpr uint32_t lanternFrameCount = 40U;
 constexpr uint32_t lanternAnimatedFrameCount = lanternFrameCount - 1U;
 constexpr uint32_t uiTicksPerSecond = 60U;
@@ -40,7 +48,20 @@ constexpr int32_t buttonVerticalGap = 10;
 enum class MenuScreen : uint8_t
 {
     Main,
-    NewGame
+    NewGame,
+    MapSelection,
+    ScenarioSetup
+};
+
+struct MapInfo
+{
+    std::array<char, 13> filename{};
+    std::array<char, 17> name{};
+    uint8_t width{0U};
+    uint8_t difficulty{0U};
+    uint8_t playerCount{0U};
+    uint8_t victoryCondition{0U};
+    uint8_t lossCondition{0U};
 };
 
 constexpr uintptr_t uartData = 0x10000000U;
@@ -274,6 +295,277 @@ bool loadNewGameResources(
            decodeIcnFrame(redBackgroundIcn, 0U, redBackground);
 }
 
+bool loadMapInfos(std::array<MapInfo, maximumMapCount>& maps, std::size_t& mapCount)
+{
+    Rv32Directory directory{};
+    if (rv32_filesystem_open_directory("/maps", &directory) != 0)
+    {
+        return false;
+    }
+
+    mapCount = 0U;
+    Rv32DirectoryEntry entry{};
+    while (mapCount < maps.size())
+    {
+        const int result = rv32_filesystem_read_directory(&directory, &entry);
+        if (result < 0)
+        {
+            return false;
+        }
+        if (result == 0)
+        {
+            break;
+        }
+        if (entry.isDirectory != 0U)
+        {
+            continue;
+        }
+
+        const std::string path = std::string("/maps/") + entry.name;
+        const int descriptor = rv32_filesystem_open(path.c_str());
+        if (descriptor < 0)
+        {
+            return false;
+        }
+
+        std::array<uint8_t, 318> header{};
+        const int32_t bytesRead = rv32_filesystem_read(descriptor, header.data(), header.size());
+        rv32_filesystem_close(descriptor);
+        if (bytesRead != static_cast<int32_t>(header.size()) || header[0] != 0x5CU || header[1] != 0U ||
+            header[2] != 0U || header[3] != 0U)
+        {
+            return false;
+        }
+
+        MapInfo& map = maps[mapCount++];
+        std::size_t filenameIndex = 0U;
+        while (filenameIndex + 1U < map.filename.size() && entry.name[filenameIndex] != '\0')
+        {
+            map.filename[filenameIndex] = entry.name[filenameIndex];
+            ++filenameIndex;
+        }
+        map.filename[filenameIndex] = '\0';
+
+        std::size_t nameIndex = 0U;
+        while (nameIndex + 1U < map.name.size() && header[58U + nameIndex] != 0U)
+        {
+            map.name[nameIndex] = static_cast<char>(header[58U + nameIndex]);
+            ++nameIndex;
+        }
+        map.name[nameIndex] = '\0';
+        map.width = header[6U];
+        map.difficulty = header[4U] <= 4U ? header[4U] : 1U;
+        map.playerCount = 0U;
+        for (std::size_t color = 0U; color < 6U; ++color)
+        {
+            map.playerCount += header[8U + color] != 0U ? 1U : 0U;
+        }
+        map.victoryCondition = header[29U] <= 5U ? header[29U] : 0U;
+        map.lossCondition = header[34U] <= 3U ? header[34U] : 0U;
+    }
+
+    return mapCount > 0U;
+}
+
+bool loadMapSelectionResources(fheroes2::Sprite& panel, fheroes2::Sprite& shadow,
+                               std::array<fheroes2::Sprite, requestSpriteCount>& requestSprites,
+                               std::array<fheroes2::Sprite, 2>& okayButton, FontSprites& normalFont,
+                               FontSprites& smallFont)
+{
+    const std::vector<uint8_t> panelIcn = AGG::getDataFromAggFile("REQSBKG.ICN", false);
+    const std::vector<uint8_t> requestsIcn = AGG::getDataFromAggFile("REQUESTS.ICN", false);
+    const std::vector<uint8_t> okayIcn = AGG::getDataFromAggFile("SPANBTN.ICN", false);
+    const std::vector<uint8_t> normalFontIcn = AGG::getDataFromAggFile("FONT.ICN", false);
+    const std::vector<uint8_t> smallFontIcn = AGG::getDataFromAggFile("SMALFONT.ICN", false);
+    if (panelIcn.empty() || requestsIcn.empty() || okayIcn.empty() || normalFontIcn.empty() || smallFontIcn.empty() ||
+        !decodeIcnFrame(panelIcn, 0U, panel) || !decodeIcnFrame(panelIcn, 1U, shadow))
+    {
+        return false;
+    }
+
+    for (uint32_t index = 0U; index < requestSprites.size(); ++index)
+    {
+        if (!decodeIcnFrame(requestsIcn, index, requestSprites[index]))
+        {
+            return false;
+        }
+    }
+    for (uint32_t state = 0U; state < okayButton.size(); ++state)
+    {
+        if (!decodeIcnFrame(okayIcn, state, okayButton[state]))
+        {
+            return false;
+        }
+    }
+    for (uint32_t index = 0U; index < fontGlyphCount; ++index)
+    {
+        if (!decodeIcnFrame(normalFontIcn, index, normalFont[index]) ||
+            !decodeIcnFrame(smallFontIcn, index, smallFont[index]))
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool loadScenarioResources(
+    fheroes2::Sprite& scenarioBackground,
+    std::array<std::array<fheroes2::Sprite, scenarioButtonStateCount>, scenarioButtonNames.size()>& buttonSprites,
+    fheroes2::Sprite& difficultyCursor)
+{
+    const std::vector<uint8_t> backgroundIcn = AGG::getDataFromAggFile("NGHSBKG.ICN", false);
+    const std::vector<uint8_t> extraIcn = AGG::getDataFromAggFile("NGEXTRA.ICN", false);
+    const std::vector<uint8_t> okayIcn = AGG::getDataFromAggFile("SPANBTN.ICN", false);
+    const std::vector<uint8_t> cancelIcn = AGG::getDataFromAggFile("CPANEL.ICN", false);
+    if (backgroundIcn.empty() || extraIcn.empty() || okayIcn.empty() || cancelIcn.empty())
+    {
+        return false;
+    }
+
+    if (!decodeIcnFrame(backgroundIcn, 0U, scenarioBackground) || !decodeIcnFrame(extraIcn, 62U, difficultyCursor))
+    {
+        return false;
+    }
+
+    for (uint32_t state = 0U; state < scenarioButtonStateCount; ++state)
+    {
+        if (!decodeIcnFrame(extraIcn, 64U + state, buttonSprites[0][state]) ||
+            !decodeIcnFrame(okayIcn, state, buttonSprites[1][state]) ||
+            !decodeIcnFrame(cancelIcn, 8U + state, buttonSprites[2][state]))
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+int32_t textWidth(const char* text, const FontSprites& font, const int32_t spaceWidth)
+{
+    int32_t width = 0;
+    while (*text != '\0')
+    {
+        const uint8_t character = static_cast<uint8_t>(*text++);
+        if (character == static_cast<uint8_t>(' '))
+        {
+            width += spaceWidth;
+        }
+        else if (character >= 32U && character < 32U + fontGlyphCount)
+        {
+            const fheroes2::Sprite& glyph = font[character - 32U];
+            width += glyph.x() + glyph.width();
+        }
+    }
+    return width;
+}
+
+void drawText(const char* text, const FontSprites& font, const int32_t spaceWidth, const int32_t x, const int32_t y,
+              fheroes2::Image& output)
+{
+    int32_t offsetX = x;
+    while (*text != '\0')
+    {
+        const uint8_t character = static_cast<uint8_t>(*text++);
+        if (character == static_cast<uint8_t>(' '))
+        {
+            offsetX += spaceWidth;
+        }
+        else if (character >= 32U && character < 32U + fontGlyphCount)
+        {
+            const fheroes2::Sprite& glyph = font[character - 32U];
+            fheroes2::Blit(glyph, 0, 0, output, offsetX + glyph.x(), y + glyph.y(), glyph.width(), glyph.height());
+            offsetX += glyph.x() + glyph.width();
+        }
+    }
+}
+
+void drawCenteredText(const char* text, const FontSprites& font, const int32_t spaceWidth, const fheroes2::Rect& roi,
+                      const int32_t y, fheroes2::Image& output)
+{
+    drawText(text, font, spaceWidth, roi.x + (roi.width - textWidth(text, font, spaceWidth)) / 2, y, output);
+}
+
+void drawMapSelectionButton(const std::size_t index, const uint32_t state,
+                            const std::array<fheroes2::Sprite, requestSpriteCount>& requestSprites,
+                            const std::array<fheroes2::Sprite, 2>& okayButton,
+                            const std::array<fheroes2::Rect, mapSelectionButtonCount>& buttonAreas,
+                            fheroes2::Image& screen)
+{
+    const fheroes2::Sprite& sprite = index < 5U ? requestSprites[9U + index * 2U + state] : okayButton[state];
+    const fheroes2::Rect& area = buttonAreas[index];
+    fheroes2::Blit(sprite, 0, 0, screen, area.x, area.y, sprite.width(), sprite.height());
+}
+
+void renderMapSelectionScene(const fheroes2::Sprite& background,
+                             const std::array<fheroes2::Sprite, lanternFrameCount>& lanternFrames,
+                             const fheroes2::Sprite& panel, const fheroes2::Sprite& shadow,
+                             const std::array<fheroes2::Sprite, requestSpriteCount>& requestSprites,
+                             const std::array<fheroes2::Sprite, 2>& okayButton, const FontSprites& normalFont,
+                             const std::array<MapInfo, maximumMapCount>& maps, const std::size_t mapCount,
+                             const std::size_t selectedMap, std::array<fheroes2::Rect, maximumMapCount>& rowAreas,
+                             std::array<fheroes2::Rect, mapSelectionButtonCount>& buttonAreas,
+                             std::array<uint32_t, mapSelectionButtonCount>& buttonStates, fheroes2::Image& screen)
+{
+    const int32_t panelX = (screen.width() - panel.width()) / 2;
+    const int32_t panelY = (screen.height() - panel.height()) / 2;
+
+    screen.fill(0U);
+    fheroes2::Copy(background, 0, 0, screen, background.x(), background.y(), background.width(), background.height());
+    drawSprite(lanternFrames[0], screen);
+    drawSprite(lanternFrames[1], screen);
+    fheroes2::Blit(shadow, 0, 0, screen, panelX - 16, panelY + 16, shadow.width(), shadow.height());
+    fheroes2::Blit(panel, 0, 0, screen, panelX, panelY, panel.width(), panel.height());
+
+    constexpr std::array<int32_t, 5> filterButtonOffsets{36, 98, 160, 222, 284};
+    buttonStates.fill(0U);
+    buttonStates[4] = 1U;
+    for (std::size_t index = 0U; index < 5U; ++index)
+    {
+        const fheroes2::Sprite& sprite = requestSprites[9U + index * 2U];
+        buttonAreas[index] = {panelX + filterButtonOffsets[index], panelY + 23, sprite.width(), sprite.height()};
+        drawMapSelectionButton(index, buttonStates[index], requestSprites, okayButton, buttonAreas, screen);
+    }
+    buttonAreas[5] = {panelX + 140, panelY + 410, okayButton[0].width(), okayButton[0].height()};
+    drawMapSelectionButton(5U, 0U, requestSprites, okayButton, buttonAreas, screen);
+
+    for (std::size_t index = 0U; index < mapCount; ++index)
+    {
+        const int32_t rowY = panelY + 55 + static_cast<int32_t>(index) * 19;
+        rowAreas[index] = {panelX + 55, rowY, 270, 19};
+        const MapInfo& map = maps[index];
+        const uint32_t playersFrame = 19U + std::min<uint32_t>(map.playerCount, 6U);
+        const uint32_t sizeFrame = map.width == 36U ? 26U : map.width == 72U ? 27U : map.width == 108U ? 28U : 29U;
+        fheroes2::Blit(requestSprites[playersFrame], 0, 0, screen, panelX + 48, rowY + 4,
+                       requestSprites[playersFrame].width(), requestSprites[playersFrame].height());
+        fheroes2::Blit(requestSprites[sizeFrame], 0, 0, screen, panelX + 67, rowY + 4,
+                       requestSprites[sizeFrame].width(), requestSprites[sizeFrame].height());
+        const uint32_t victoryFrame = 30U + map.victoryCondition;
+        const uint32_t lossFrame = 36U + map.lossCondition;
+        fheroes2::Blit(requestSprites[victoryFrame], 0, 0, screen, panelX + 266, rowY + 4,
+                       requestSprites[victoryFrame].width(), requestSprites[victoryFrame].height());
+        fheroes2::Blit(requestSprites[lossFrame], 0, 0, screen, panelX + 285, rowY + 4,
+                       requestSprites[lossFrame].width(), requestSprites[lossFrame].height());
+
+        const int32_t nameWidth = textWidth(map.name.data(), normalFont, 6);
+        const int32_t nameX = panelX + 104 + (160 - nameWidth) / 2;
+        if (index == selectedMap)
+        {
+            drawText(">", normalFont, 6, panelX + 91, rowY + 3, screen);
+        }
+        drawText(map.name.data(), normalFont, 6, nameX, rowY + 3, screen);
+    }
+
+    const MapInfo& currentMap = maps[selectedMap];
+    drawCenteredText(currentMap.name.data(), normalFont, 6, {panelX + 108, panelY + 265, 160, 18}, panelY + 267,
+                     screen);
+    drawText("Map difficulty:", normalFont, 6, panelX + 210 - textWidth("Map difficulty:", normalFont, 6), panelY + 293,
+             screen);
+    constexpr std::array<const char*, 5> difficultyNames{"Easy", "Normal", "Hard", "Expert", "Impossible"};
+    drawCenteredText(difficultyNames[currentMap.difficulty], normalFont, 6, {panelX + 220, panelY + 293, 114, 20},
+                     panelY + 293, screen);
+}
+
 void renderMainMenuScene(
     const fheroes2::Sprite& background, const std::array<fheroes2::Sprite, lanternFrameCount>& lanternFrames,
     const std::array<std::array<fheroes2::Sprite, menuButtonStateCount>, menuButtonFrames.size()>& buttonSprites,
@@ -406,6 +698,87 @@ void renderNewGameScene(
         fheroes2::addGradientShadow(released, screen, {released.x(), released.y()},
                                     {buttonShadowOffsetX, buttonShadowOffsetY});
         drawSprite(released, screen);
+    }
+}
+
+void renderScenarioScene(
+    const fheroes2::Sprite& background, const std::array<fheroes2::Sprite, lanternFrameCount>& lanternFrames,
+    fheroes2::Sprite& scenarioBackground,
+    std::array<std::array<fheroes2::Sprite, scenarioButtonStateCount>, scenarioButtonNames.size()>& buttonSprites,
+    std::array<fheroes2::Rect, scenarioButtonNames.size()>& buttonAreas,
+    std::array<uint32_t, scenarioButtonNames.size()>& buttonStates,
+    std::array<fheroes2::Image, scenarioButtonNames.size()>& buttonBackgrounds, fheroes2::Sprite& difficultyCursor,
+    std::array<fheroes2::Rect, scenarioDifficultyOffsets.size()>& difficultyAreas, const FontSprites& normalFont,
+    const FontSprites& smallFont, const MapInfo& currentMap, const uint32_t selectedDifficulty, fheroes2::Image& screen)
+{
+    constexpr int32_t windowX = 110;
+    constexpr int32_t windowY = 25;
+    constexpr int32_t activeX = windowX + windowBorderSize;
+    constexpr int32_t activeY = windowY + windowBorderSize;
+    constexpr int32_t activeWidth = 388;
+    constexpr int32_t activeHeight = 397;
+
+    screen.fill(0U);
+    fheroes2::Copy(background, 0, 0, screen, background.x(), background.y(), background.width(), background.height());
+    drawSprite(lanternFrames[0], screen);
+    drawSprite(lanternFrames[1], screen);
+    fheroes2::Blit(scenarioBackground, 0, 0, screen, windowX, windowY, scenarioBackground.width(),
+                   scenarioBackground.height());
+
+    const fheroes2::Rect activeArea{activeX, activeY, activeWidth, activeHeight};
+    drawCenteredText("Scenario:", normalFont, 6, activeArea, activeY + 9, screen);
+    drawCenteredText("Game Difficulty:", normalFont, 6, activeArea, activeY + 59, screen);
+    drawCenteredText("Opponents:", normalFont, 6, activeArea, activeY + 164, screen);
+    drawCenteredText("Class:", normalFont, 6, activeArea, activeY + 248, screen);
+    drawCenteredText(currentMap.name.data(), normalFont, 6, {activeX + 14, activeY + 29, 272, 19}, activeY + 29,
+                     screen);
+
+    constexpr std::array<const char*, scenarioDifficultyOffsets.size()> difficultyNames{"Easy", "Normal", "Hard",
+                                                                                        "Expert", "Impossible"};
+    for (std::size_t index = 0U; index < difficultyNames.size(); ++index)
+    {
+        constexpr int32_t difficultyStep = 77;
+        const int32_t centerX = activeX + 8 + 31 + static_cast<int32_t>(index) * difficultyStep;
+        const int32_t labelWidth = textWidth(difficultyNames[index], smallFont, 4);
+        drawText(difficultyNames[index], smallFont, 4, centerX - labelWidth / 2, activeY + 148, screen);
+    }
+
+    const int32_t selectX = activeX + 8 + 371 - 6 - buttonSprites[0][0].width();
+    const int32_t selectY = activeY + 24 + 5;
+    const int32_t okayX = activeX + 20;
+    const int32_t bottomButtonY = activeY + activeHeight - buttonSprites[1][0].height() - 6;
+    const int32_t cancelX = activeX + activeWidth - buttonSprites[2][0].width() - 20;
+    const std::array<fheroes2::Point, scenarioButtonNames.size()> buttonPositions{
+        fheroes2::Point{selectX, selectY}, fheroes2::Point{okayX, bottomButtonY},
+        fheroes2::Point{cancelX, bottomButtonY}};
+
+    buttonStates.fill(0U);
+    for (std::size_t index = 0U; index < buttonSprites.size(); ++index)
+    {
+        for (fheroes2::Sprite& sprite : buttonSprites[index])
+        {
+            sprite.setPosition(buttonPositions[index].x, buttonPositions[index].y);
+        }
+        buttonAreas[index] = {buttonPositions[index].x, buttonPositions[index].y, buttonSprites[index][0].width(),
+                              buttonSprites[index][0].height()};
+    }
+
+    for (std::size_t index = 0U; index < difficultyAreas.size(); ++index)
+    {
+        difficultyAreas[index] = {activeX + static_cast<int32_t>(scenarioDifficultyOffsets[index]), activeY + 78,
+                                  difficultyCursor.width(), difficultyCursor.height()};
+    }
+
+    const fheroes2::Rect& selectedArea = difficultyAreas[selectedDifficulty];
+    difficultyCursor.setPosition(selectedArea.x - 3, selectedArea.y - 3);
+    drawSprite(difficultyCursor, screen);
+
+    for (std::size_t index = 0U; index < buttonBackgrounds.size(); ++index)
+    {
+        const fheroes2::Rect& area = buttonAreas[index];
+        buttonBackgrounds[index]._disableTransformLayer();
+        buttonBackgrounds[index].resize(area.width, area.height);
+        fheroes2::Copy(screen, area.x, area.y, buttonBackgrounds[index], 0, 0, area.width, area.height);
     }
 }
 
@@ -614,6 +987,22 @@ void printNewGameAction(const std::size_t buttonIndex)
     uartPuts("\n");
 }
 
+void printScenarioAction(const std::size_t buttonIndex)
+{
+    uartPuts("fheroes2 scenario action: ");
+    uartPuts(scenarioButtonNames[buttonIndex]);
+    uartPuts("\n");
+}
+
+void printDifficultyAction(const std::size_t difficultyIndex)
+{
+    constexpr std::array<const char*, scenarioDifficultyOffsets.size()> names{"Easy", "Normal", "Hard", "Expert",
+                                                                              "Impossible"};
+    uartPuts("fheroes2 scenario difficulty: ");
+    uartPuts(names[difficultyIndex]);
+    uartPuts("\n");
+}
+
 uint32_t checksum(const uint8_t* data, const std::size_t size)
 {
     uint32_t value = 0U;
@@ -727,6 +1116,31 @@ int main()
     fheroes2::Sprite redBackground;
     bool newGameResourcesLoaded = false;
 
+    std::array<MapInfo, maximumMapCount> maps;
+    std::size_t mapCount = 0U;
+    std::size_t selectedMap = 0U;
+    fheroes2::Sprite mapSelectionPanel;
+    fheroes2::Sprite mapSelectionShadow;
+    std::array<fheroes2::Sprite, requestSpriteCount> requestSprites;
+    std::array<fheroes2::Sprite, 2> mapSelectionOkayButton;
+    std::array<fheroes2::Rect, maximumMapCount> mapRowAreas;
+    std::array<fheroes2::Rect, mapSelectionButtonCount> mapSelectionButtonAreas;
+    std::array<uint32_t, mapSelectionButtonCount> mapSelectionButtonStates{};
+    bool mapSelectionResourcesLoaded = false;
+
+    fheroes2::Sprite scenarioBackground;
+    std::array<std::array<fheroes2::Sprite, scenarioButtonStateCount>, scenarioButtonNames.size()>
+        scenarioButtonSprites;
+    std::array<fheroes2::Rect, scenarioButtonNames.size()> scenarioButtonAreas;
+    std::array<uint32_t, scenarioButtonNames.size()> scenarioButtonStates{};
+    std::array<fheroes2::Image, scenarioButtonNames.size()> scenarioButtonBackgrounds;
+    fheroes2::Sprite difficultyCursor;
+    std::array<fheroes2::Rect, scenarioDifficultyOffsets.size()> difficultyAreas;
+    FontSprites normalFont;
+    FontSprites smallFont;
+    uint32_t selectedDifficulty = 1U;
+    bool scenarioResourcesLoaded = false;
+
     fheroes2::Sprite cursor;
     if (!decodeIcnFrame(cursorIcn, 0U, cursor))
     {
@@ -743,6 +1157,8 @@ int main()
     uint32_t currentMouseButtons = mmio32(mouseButtons);
     uint32_t previousMouseSequence = mmio32(mouseSequence);
     int32_t pressedButton = -1;
+    int32_t pressedDifficulty = -1;
+    int32_t pressedMapRow = -1;
     MenuScreen currentScreen = MenuScreen::Main;
     const int32_t initialHoveredButton = hoveredButton(buttonAreas, currentMouseX, currentMouseY);
     renderMainMenuScene(background, lanternFrames, buttonSprites, screen, buttonStates, initialHoveredButton);
@@ -779,6 +1195,34 @@ int main()
 
         if (escapePressed())
         {
+            if (currentScreen == MenuScreen::ScenarioSetup)
+            {
+                currentScreen = MenuScreen::NewGame;
+                pressedButton = -1;
+                pressedDifficulty = -1;
+                renderNewGameScene(background, lanternFrames, horizontalBorder, verticalBorder, stoneBackground,
+                                   redBackground, newGameButtonSprites, newGameButtonAreas, newGameButtonStates,
+                                   screen);
+                copyToFramebuffer(screen);
+                drawCursorToFramebuffer(screen, cursor, cursorBuffer, currentMouseX, currentMouseY);
+                mmio32(displayPresent) = 1U;
+                uartPuts("fheroes2 scenario action: Cancel (Escape)\n");
+                continue;
+            }
+            if (currentScreen == MenuScreen::MapSelection)
+            {
+                currentScreen = MenuScreen::NewGame;
+                pressedButton = -1;
+                pressedMapRow = -1;
+                renderNewGameScene(background, lanternFrames, horizontalBorder, verticalBorder, stoneBackground,
+                                   redBackground, newGameButtonSprites, newGameButtonAreas, newGameButtonStates,
+                                   screen);
+                copyToFramebuffer(screen);
+                drawCursorToFramebuffer(screen, cursor, cursorBuffer, currentMouseX, currentMouseY);
+                mmio32(displayPresent) = 1U;
+                uartPuts("fheroes2 map selection action: Cancel (Escape)\n");
+                continue;
+            }
             if (currentScreen == MenuScreen::NewGame)
             {
                 currentScreen = MenuScreen::Main;
@@ -803,11 +1247,24 @@ int main()
 #if defined(RV32_AUTO_OPEN_NEW_GAME_SCREEN)
         const bool autoOpenNewGame = (renderedTick == 1U || renderedTick == 3U) && currentScreen == MenuScreen::Main;
         const bool autoCancelNewGame = renderedTick == 2U && currentScreen == MenuScreen::NewGame;
+#elif defined(RV32_AUTO_OPEN_SCENARIO_SCREEN)
+        const bool autoOpenNewGame = renderedTick == 1U && currentScreen == MenuScreen::Main;
+        const bool autoCancelNewGame = false;
+        const bool autoOpenMapSelection = renderedTick == 2U && currentScreen == MenuScreen::NewGame;
+        const bool autoConfirmMap =
+            (renderedTick == 3U || renderedTick == 5U) && currentScreen == MenuScreen::MapSelection;
+        const bool autoReturnToMapSelection = renderedTick == 4U && currentScreen == MenuScreen::ScenarioSetup;
 #else
         constexpr bool autoOpenNewGame = false;
         constexpr bool autoCancelNewGame = false;
 #endif
-        if (!inputChanged && !animateLantern && !autoOpenNewGame && !autoCancelNewGame)
+#if !defined(RV32_AUTO_OPEN_SCENARIO_SCREEN)
+        constexpr bool autoOpenMapSelection = false;
+        constexpr bool autoConfirmMap = false;
+        constexpr bool autoReturnToMapSelection = false;
+#endif
+        if (!inputChanged && !animateLantern && !autoOpenNewGame && !autoCancelNewGame && !autoOpenMapSelection &&
+            !autoConfirmMap && !autoReturnToMapSelection)
         {
             continue;
         }
@@ -843,14 +1300,25 @@ int main()
             currentMouseButtons = mmio32(mouseButtons);
             previousMouseSequence = newMouseSequence;
 
-            const int32_t hovered = currentScreen == MenuScreen::Main
-                                        ? hoveredButton(buttonAreas, currentMouseX, currentMouseY)
-                                        : hoveredButton(newGameButtonAreas, currentMouseX, currentMouseY);
+            const int32_t hovered =
+                currentScreen == MenuScreen::Main      ? hoveredButton(buttonAreas, currentMouseX, currentMouseY)
+                : currentScreen == MenuScreen::NewGame ? hoveredButton(newGameButtonAreas, currentMouseX, currentMouseY)
+                : currentScreen == MenuScreen::MapSelection
+                    ? hoveredButton(mapSelectionButtonAreas, currentMouseX, currentMouseY)
+                    : hoveredButton(scenarioButtonAreas, currentMouseX, currentMouseY);
+            const int32_t hoveredDifficulty = currentScreen == MenuScreen::ScenarioSetup
+                                                  ? hoveredButton(difficultyAreas, currentMouseX, currentMouseY)
+                                                  : -1;
+            const int32_t hoveredMapRow = currentScreen == MenuScreen::MapSelection
+                                              ? hoveredButton(mapRowAreas, currentMouseX, currentMouseY)
+                                              : -1;
             const bool wasLeftDown = (previousMouseButtons & mouseButtonLeft) != 0U;
             const bool isLeftDown = (currentMouseButtons & mouseButtonLeft) != 0U;
             if (!wasLeftDown && isLeftDown)
             {
                 pressedButton = hovered;
+                pressedDifficulty = hovered >= 0 ? -1 : hoveredDifficulty;
+                pressedMapRow = hovered >= 0 ? -1 : hoveredMapRow;
             }
             else if (wasLeftDown && !isLeftDown)
             {
@@ -858,7 +1326,29 @@ int main()
                 {
                     selectedButton = pressedButton;
                 }
+                else if (pressedDifficulty >= 0 && pressedDifficulty == hoveredDifficulty)
+                {
+                    selectedDifficulty = static_cast<uint32_t>(pressedDifficulty);
+                    printDifficultyAction(selectedDifficulty);
+                    renderScenarioScene(background, lanternFrames, scenarioBackground, scenarioButtonSprites,
+                                        scenarioButtonAreas, scenarioButtonStates, scenarioButtonBackgrounds,
+                                        difficultyCursor, difficultyAreas, normalFont, smallFont, maps[selectedMap],
+                                        selectedDifficulty, screen);
+                    copyToFramebuffer(screen);
+                }
+                else if (pressedMapRow >= 0 && pressedMapRow == hoveredMapRow &&
+                         static_cast<std::size_t>(pressedMapRow) < mapCount)
+                {
+                    selectedMap = static_cast<std::size_t>(pressedMapRow);
+                    renderMapSelectionScene(background, lanternFrames, mapSelectionPanel, mapSelectionShadow,
+                                            requestSprites, mapSelectionOkayButton, normalFont, maps, mapCount,
+                                            selectedMap, mapRowAreas, mapSelectionButtonAreas, mapSelectionButtonStates,
+                                            screen);
+                    copyToFramebuffer(screen);
+                }
                 pressedButton = -1;
+                pressedDifficulty = -1;
+                pressedMapRow = -1;
             }
 
             if (currentScreen == MenuScreen::Main)
@@ -886,7 +1376,7 @@ int main()
                     }
                 }
             }
-            else
+            else if (currentScreen == MenuScreen::NewGame)
             {
                 for (std::size_t buttonIndex = 0U; buttonIndex < newGameButtonSprites.size(); ++buttonIndex)
                 {
@@ -908,6 +1398,61 @@ int main()
                     }
                 }
             }
+            else if (currentScreen == MenuScreen::MapSelection)
+            {
+                for (std::size_t buttonIndex = 0U; buttonIndex < mapSelectionButtonAreas.size(); ++buttonIndex)
+                {
+                    const uint32_t releasedState = buttonIndex == 4U ? 1U : 0U;
+                    const uint32_t state =
+                        isLeftDown && pressedButton == hovered && static_cast<int32_t>(buttonIndex) == hovered
+                            ? 1U
+                            : releasedState;
+                    if (mapSelectionButtonStates[buttonIndex] == state)
+                    {
+                        continue;
+                    }
+                    mapSelectionButtonStates[buttonIndex] = state;
+                    drawMapSelectionButton(buttonIndex, state, requestSprites, mapSelectionOkayButton,
+                                           mapSelectionButtonAreas, screen);
+                    if (!copyRegionToFramebuffer(screen, mapSelectionButtonAreas[buttonIndex]))
+                    {
+                        stopUiTimer();
+                        uartPuts("fheroes2 map selection button update failed\n");
+                        return 1;
+                    }
+                }
+            }
+            else
+            {
+                for (std::size_t buttonIndex = 0U; buttonIndex < scenarioButtonSprites.size(); ++buttonIndex)
+                {
+                    const uint32_t state =
+                        isLeftDown && pressedButton == hovered && static_cast<int32_t>(buttonIndex) == hovered ? 1U
+                                                                                                               : 0U;
+                    if (scenarioButtonStates[buttonIndex] == state)
+                    {
+                        continue;
+                    }
+
+                    scenarioButtonStates[buttonIndex] = state;
+                    if (state == 0U)
+                    {
+                        const fheroes2::Rect& area = scenarioButtonAreas[buttonIndex];
+                        fheroes2::Copy(scenarioButtonBackgrounds[buttonIndex], 0, 0, screen, area.x, area.y, area.width,
+                                       area.height);
+                    }
+                    else
+                    {
+                        drawSprite(scenarioButtonSprites[buttonIndex][state], screen);
+                    }
+                    if (!copyRegionToFramebuffer(screen, scenarioButtonAreas[buttonIndex]))
+                    {
+                        stopUiTimer();
+                        uartPuts("fheroes2 scenario button update failed\n");
+                        return 1;
+                    }
+                }
+            }
         }
 
         if (autoOpenNewGame)
@@ -917,6 +1462,14 @@ int main()
         else if (autoCancelNewGame)
         {
             selectedButton = static_cast<int32_t>(newGameButtonNames.size() - 1U);
+        }
+        else if (autoOpenMapSelection || autoReturnToMapSelection)
+        {
+            selectedButton = 0;
+        }
+        else if (autoConfirmMap)
+        {
+            selectedButton = static_cast<int32_t>(mapSelectionButtonCount - 1U);
         }
 
         if (selectedButton >= 0)
@@ -951,15 +1504,100 @@ int main()
                     return 0;
                 }
             }
-            else
+            else if (currentScreen == MenuScreen::NewGame)
             {
                 printNewGameAction(static_cast<std::size_t>(selectedButton));
-                if (static_cast<std::size_t>(selectedButton) == newGameButtonNames.size() - 1U)
+                if (selectedButton == 0)
+                {
+                    if (!mapSelectionResourcesLoaded)
+                    {
+                        if (!loadMapInfos(maps, mapCount))
+                        {
+                            stopUiTimer();
+                            uartPuts("fheroes2 map data failed\n");
+                            return 1;
+                        }
+                        if (!loadMapSelectionResources(mapSelectionPanel, mapSelectionShadow, requestSprites,
+                                                       mapSelectionOkayButton, normalFont, smallFont))
+                        {
+                            stopUiTimer();
+                            uartPuts("fheroes2 map selection resources failed\n");
+                            return 1;
+                        }
+                        mapSelectionResourcesLoaded = true;
+                    }
+                    renderMapSelectionScene(background, lanternFrames, mapSelectionPanel, mapSelectionShadow,
+                                            requestSprites, mapSelectionOkayButton, normalFont, maps, mapCount,
+                                            selectedMap, mapRowAreas, mapSelectionButtonAreas, mapSelectionButtonStates,
+                                            screen);
+                    currentScreen = MenuScreen::MapSelection;
+                    pressedButton = -1;
+                    pressedMapRow = -1;
+                    copyToFramebuffer(screen);
+                    uartPuts("fheroes2 map selection ready\n");
+                }
+                else if (static_cast<std::size_t>(selectedButton) == newGameButtonNames.size() - 1U)
                 {
                     const int32_t hovered = hoveredButton(buttonAreas, currentMouseX, currentMouseY);
                     renderMainMenuScene(background, lanternFrames, buttonSprites, screen, buttonStates, hovered);
                     currentScreen = MenuScreen::Main;
                     pressedButton = -1;
+                    copyToFramebuffer(screen);
+                }
+            }
+            else if (currentScreen == MenuScreen::MapSelection)
+            {
+                if (static_cast<std::size_t>(selectedButton) == mapSelectionButtonCount - 1U)
+                {
+                    if (!scenarioResourcesLoaded)
+                    {
+                        if (!loadScenarioResources(scenarioBackground, scenarioButtonSprites, difficultyCursor))
+                        {
+                            stopUiTimer();
+                            uartPuts("fheroes2 scenario resources failed\n");
+                            return 1;
+                        }
+                        scenarioResourcesLoaded = true;
+                    }
+                    selectedDifficulty = maps[selectedMap].difficulty;
+                    renderScenarioScene(background, lanternFrames, scenarioBackground, scenarioButtonSprites,
+                                        scenarioButtonAreas, scenarioButtonStates, scenarioButtonBackgrounds,
+                                        difficultyCursor, difficultyAreas, normalFont, smallFont, maps[selectedMap],
+                                        selectedDifficulty, screen);
+                    currentScreen = MenuScreen::ScenarioSetup;
+                    pressedButton = -1;
+                    pressedMapRow = -1;
+                    copyToFramebuffer(screen);
+                    uartPuts("fheroes2 map selection action: Okay\n");
+                    uartPuts("fheroes2 scenario setup ready\n");
+                }
+                else
+                {
+                    uartPuts("fheroes2 map selection filter selected\n");
+                }
+            }
+            else
+            {
+                printScenarioAction(static_cast<std::size_t>(selectedButton));
+                if (selectedButton == 0)
+                {
+                    renderMapSelectionScene(background, lanternFrames, mapSelectionPanel, mapSelectionShadow,
+                                            requestSprites, mapSelectionOkayButton, normalFont, maps, mapCount,
+                                            selectedMap, mapRowAreas, mapSelectionButtonAreas, mapSelectionButtonStates,
+                                            screen);
+                    currentScreen = MenuScreen::MapSelection;
+                    pressedButton = -1;
+                    pressedMapRow = -1;
+                    copyToFramebuffer(screen);
+                }
+                else if (static_cast<std::size_t>(selectedButton) == scenarioButtonNames.size() - 1U)
+                {
+                    renderNewGameScene(background, lanternFrames, horizontalBorder, verticalBorder, stoneBackground,
+                                       redBackground, newGameButtonSprites, newGameButtonAreas, newGameButtonStates,
+                                       screen);
+                    currentScreen = MenuScreen::NewGame;
+                    pressedButton = -1;
+                    pressedDifficulty = -1;
                     copyToFramebuffer(screen);
                 }
             }

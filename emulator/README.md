@@ -321,10 +321,13 @@ build/riscv32-emulator.exe build/guest/fheroes2-resource-init-test.elf --disk bu
 
 The image builder can also import the user's original `HEROES2.AGG`. It first
 validates the complete AGG directory, filename hashes and data ranges, and then
-requires the four resources needed for the first menu-rendering milestone:
-`HEROES.ICN`, `BTNSHNGL.ICN`, `SHNGANIM.ICN` and `KB.PAL`. The archive is copied
-to `DATA/HEROES2.AGG` in a generated 64 MiB FAT32 image; the source archive and
-the generated image are not added to Git.
+requires the resources used by the main menu, New Game dialog and Standard Game
+scenario setup screen. This includes the original backgrounds, buttons, cursor,
+normal and small fonts, and `KB.PAL`. The archive is copied to
+`DATA/HEROES2.AGG` in a generated 64 MiB FAT32 image; the source archive and the
+generated image are not added to Git. The same image also contains a small set
+of original `.MP2` maps under `MAPS/` for exercising scenario discovery and
+selection on RV32.
 
 By default CMake uses `../fheroes2/data/HEROES2.AGG` when it exists. Otherwise,
 copy the archive to the ignored `local-data/HEROES2.AGG` path or select another
@@ -391,9 +394,15 @@ original `BTNSHNGL.ICN` frames at offsets `+1` and `+2`. Releasing the left
 button over the same menu item prints the selected action; Quit and Escape
 stop the guest. Selecting New Game opens the original stone dialog assembled
 from `BTNNEWGM.ICN`, `SURDRBKG.ICN`, `WINLOSE.ICN`, `STONEBAK.ICN` and
-`REDBACK.ICN`. Its Standard, Campaign and Multi-Player actions are placeholders
-for the next ports; Cancel or Escape returns to the main menu. All resources
-stay decoded in RAM, so switching screens does not read `HEROES2.AGG` again.
+`REDBACK.ICN`. Its Campaign and Multi-Player actions are placeholders. Standard
+Game opens the original map-selection panel from `REQSBKG.ICN`, populated from
+real `.MP2` headers read through the emulated FAT32 filesystem. Selecting a row
+and pressing Okay opens the scenario setup screen from `NGHSBKG.ICN`; its
+Select button returns to the map list. The setup screen uses the selected map's
+name and initial difficulty together with the original buttons, fonts and five
+interactive difficulty choices. Starting the game remains a later milestone.
+All decoded resources stay in RAM, so switching screens does not read
+`HEROES2.AGG` again.
 The lantern advances every 15 UI ticks, preserving its 250 ms interval. Only
 changed button, cursor and lantern rectangles are sent through the blitter,
 followed by one display present; a screen transition copies one complete

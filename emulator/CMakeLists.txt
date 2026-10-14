@@ -277,13 +277,25 @@ if(RISCV_GUEST_COMPILER)
         "Path to the user's original HEROES2.AGG for RV32 menu tests")
     set(RISCV32_FHEROES2_DATA_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2-data.img)
     if(EXISTS "${RISCV32_HEROES2_AGG}")
+        set(RISCV32_HEROES2_MENU_MAPS
+            ${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/THEOTHER.MP2
+            ${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/SLUGFEST.MP2
+            ${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/RIVER.MP2
+            ${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/THECLEAR.MP2
+            ${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/PANDAMON.MP2)
+        set(RISCV32_HEROES2_MENU_MAP_ARGUMENTS)
+        foreach(map_path IN LISTS RISCV32_HEROES2_MENU_MAPS)
+            list(APPEND RISCV32_HEROES2_MENU_MAP_ARGUMENTS --map ${map_path})
+        endforeach()
         add_custom_command(
             OUTPUT ${RISCV32_FHEROES2_DATA_IMAGE}
             COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/guest
             COMMAND $<TARGET_FILE:riscv32-fat32-image-builder>
                 ${RISCV32_FHEROES2_DATA_IMAGE}
                 --heroes2-agg ${RISCV32_HEROES2_AGG}
+                ${RISCV32_HEROES2_MENU_MAP_ARGUMENTS}
             DEPENDS riscv32-fat32-image-builder tools/create_fat32_test_image.cpp ${RISCV32_HEROES2_AGG}
+                ${RISCV32_HEROES2_MENU_MAPS}
             VERBATIM
         )
         add_custom_target(riscv32-fheroes2-data-image DEPENDS ${RISCV32_FHEROES2_DATA_IMAGE})
@@ -443,6 +455,21 @@ if(RISCV_GUEST_COMPILER)
                 OPTIONS ${FHEROES2_IMAGE_BENCHMARK_OPTIONS} -DRV32_ENABLE_FILESYSTEM=1 -DRV32_AUTO_OPEN_NEW_GAME_SCREEN=1
                 LIBRARIES ${FHEROES2_IMAGE_BENCHMARK_LIBRARIES})
             add_dependencies(riscv32-fheroes2-new-game-screen-test riscv32-fheroes2-data-image)
+
+            riscv32_add_guest(riscv32-fheroes2-scenario-screen-test fheroes2-scenario-screen-test rv32i_zicsr
+                HOSTED_CXX
+                COMPILER ${RISCV_GUEST_CXX_COMPILER}
+                LINKER_SCRIPT guest/ram_linker.ld
+                SOURCES ${FHEROES2_MENU_RENDER_SOURCES}
+                INCLUDE_DIRECTORIES
+                    ${CMAKE_CURRENT_SOURCE_DIR}/guest/sdl_stub
+                    ${FHEROES2_ENGINE_DIR}
+                    ${FHEROES2_GAME_INCLUDE_DIRS}
+                    ${RISCV32_GUEST_TOOLCHAIN_ROOT}/include
+                    ${CMAKE_CURRENT_SOURCE_DIR}/guest
+                OPTIONS ${FHEROES2_IMAGE_BENCHMARK_OPTIONS} -DRV32_ENABLE_FILESYSTEM=1 -DRV32_AUTO_OPEN_SCENARIO_SCREEN=1
+                LIBRARIES ${FHEROES2_IMAGE_BENCHMARK_LIBRARIES})
+            add_dependencies(riscv32-fheroes2-scenario-screen-test riscv32-fheroes2-data-image)
         endif()
     endif()
 
@@ -676,6 +703,26 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
         set_tests_properties(riscv32-fheroes2-new-game-screen-test PROPERTIES
             PASS_REGULAR_EXPRESSION "fheroes2 new game menu ready"
             TIMEOUT 120
+        )
+    endif()
+
+    if(TARGET riscv32-fheroes2-scenario-screen-test)
+        add_dependencies(riscv32-tests riscv32-fheroes2-scenario-screen-test)
+        add_test(
+            NAME riscv32-fheroes2-scenario-screen-test
+            COMMAND riscv32-emulator
+                ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2-scenario-screen-test.elf
+                --disk ${RISCV32_FHEROES2_DATA_IMAGE}
+                --mhz 10
+                --turbo
+                --max-frames 6
+                --max-instructions 900000000
+                --stats
+                --framebuffer-dump ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2-scenario-setup.ppm
+        )
+        set_tests_properties(riscv32-fheroes2-scenario-screen-test PROPERTIES
+            PASS_REGULAR_EXPRESSION "fheroes2 scenario setup ready"
+            TIMEOUT 180
         )
     endif()
 
