@@ -18,7 +18,7 @@ Implemented in v0.1:
 - machine-mode timer and storage-completion interrupts, CSR instructions,
   `MRET` and `WFI`;
 - 640 x 480, 8-bit indexed framebuffer with a 256-color palette;
-- keyboard event queue and polled mouse state;
+- keyboard and mouse event queues;
 - asynchronous rectangle fill, copy, transparent-copy and fheroes2 transform-copy blitter;
 - read-only block storage backed by a host disk image, with comparable DMA and
   byte-wide PIO transfer modes;
@@ -103,7 +103,7 @@ normal play and measurements: the unoptimized Debug guest intentionally needs
 far more emulated instructions before its first frame. The
 current port milestone mounts FAT32, initializes the original fheroes2 AGG
 resource code and palette, and runs the game's own `Game::MainMenu()`,
-`Game::NewGame()` and `Dialog::SelectScenario()` loops.
+`Game::NewGame()`, `Dialog::SelectScenario()` and scenario setup loops.
 Its original buttons, cursor, hover/pressed states and lantern animation are
 used. The RV32 `LocalEvent` backend converts USB HID key codes and the existing
 mouse MMIO registers into normal fheroes2 input events, while the engine timing
@@ -120,9 +120,12 @@ temporarily omitted from the RV32 menu build until their platform dependencies
 are ported. New Game opens the original game-type dialog; Cancel returns to the
 main menu, while Standard Game opens the original scenario list. The data image
 contains every `.MP2` map found in `fheroes2/maps`; its FAT32 directory grows to
-as many clusters as the map list requires. Selecting a map currently stops at
-the boundary of the original scenario setup screen. The other game-type buttons
-remain visible but disabled until their modes are ported.
+as many clusters as the map list requires. Selecting a map opens the original
+scenario setup screen, where difficulty, human color, class and handicap can be
+changed. Select reopens the original map list, Cancel returns to the main menu,
+and Okay retains the selected map and player settings before stopping at the
+world-loading boundary. The other game-type buttons remain visible but disabled
+until their modes are ported.
 
 ## Bare-metal C++ runtime
 
@@ -727,17 +730,20 @@ Input uses 32-bit MMIO registers starting at `0x10004000`:
 | --- | --- | --- |
 | `0x10004000` | read | keyboard queue count in bits 0-7; overflow in bit 31 |
 | `0x10004004` | read | pop the oldest keyboard event, or zero if empty |
-| `0x10004008` | read | mouse X coordinate, 0-639 |
-| `0x1000400c` | read | mouse Y coordinate, 0-479 |
-| `0x10004010` | read | mouse button bits: left, right, middle, X1, X2 |
+| `0x10004008` | read | oldest queued mouse event X coordinate, 0-639 |
+| `0x1000400c` | read | oldest queued mouse event Y coordinate, 0-479 |
+| `0x10004010` | read | oldest queued mouse event button bits: left, right, middle, X1, X2 |
 | `0x10004014` | read | signed cumulative mouse-wheel steps |
-| `0x10004018` | read | sequence incremented whenever mouse state changes |
-| `0x1000401c` | write | control bits: clear queue, overflow, or wheel |
+| `0x10004018` | read | sequence of the oldest queued mouse event |
+| `0x1000401c` | write | control bits: clear keyboard queue, overflow, wheel, or advance the mouse queue |
 
 Keyboard events use USB HID usage codes in bits 0-15. Bit 16 means key down;
 bit 17 marks an automatically repeated key-down event. The FIFO holds 64
-events. Mouse coordinates are scaled from the current window size back to the
-fixed `640 x 480` guest display.
+events. The mouse FIFO preserves button-down and button-up transitions even if
+both arrive before the guest polls the device; consecutive motion-only events
+are coalesced. Bit 3 of the control register acknowledges the current mouse
+event and advances the FIFO. Mouse coordinates are scaled from the current
+window size back to the fixed `640 x 480` guest display.
 
 `ECALL` and `EBREAK` currently stop the virtual machine successfully. Invalid
 instructions, accesses outside the memory map, writes to ROM and misaligned

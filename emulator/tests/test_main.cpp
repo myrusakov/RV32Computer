@@ -806,15 +806,15 @@ void testInputController()
     loadAndReset(machine, words({encodeI(0, 1, 2, 3, 0x03), encodeI(4, 1, 2, 4, 0x03), encodeI(4, 1, 2, 5, 0x03),
                                  encodeI(0, 1, 2, 6, 0x03), encodeI(8, 1, 2, 7, 0x03), encodeI(12, 1, 2, 8, 0x03),
                                  encodeI(16, 1, 2, 9, 0x03), encodeI(20, 1, 2, 10, 0x03), encodeI(24, 1, 2, 11, 0x03),
-                                 encodeS(28, 2, 1, 2), encodeI(20, 1, 2, 12, 0x03)}));
+                                 encodeS(28, 2, 1, 2), encodeI(20, 1, 2, 12, 0x03), encodeI(24, 1, 2, 13, 0x03)}));
     machine.setRegister(1, riscv32::INPUT_BASE);
-    machine.setRegister(2, riscv32::INPUT_CONTROL_CLEAR_WHEEL);
+    machine.setRegister(2, riscv32::INPUT_CONTROL_CLEAR_WHEEL | riscv32::INPUT_CONTROL_NEXT_MOUSE);
     machine.pushKeyEvent(0x04U, true);
     machine.pushKeyEvent(0x04U, false);
     machine.setMouseState(123U, 321U, riscv32::MOUSE_BUTTON_LEFT | riscv32::MOUSE_BUTTON_RIGHT);
     machine.addMouseWheel(-2);
 
-    for (int i = 0; i < 11; ++i)
+    for (int i = 0; i < 12; ++i)
     {
         CHECK(machine.step());
     }
@@ -827,17 +827,42 @@ void testInputController()
     CHECK(machine.registerValue(8) == 321U);
     CHECK(machine.registerValue(9) == (riscv32::MOUSE_BUTTON_LEFT | riscv32::MOUSE_BUTTON_RIGHT));
     CHECK(machine.registerValue(10) == static_cast<uint32_t>(-2));
-    CHECK(machine.registerValue(11) == 2U);
+    CHECK(machine.registerValue(11) == 1U);
     CHECK(machine.registerValue(12) == 0U);
+    CHECK(machine.registerValue(13) == 2U);
 
     const riscv32::Statistics& stats = machine.statistics();
-    CHECK(stats.loads == 10U);
+    CHECK(stats.loads == 11U);
     CHECK(stats.stores == 1U);
-    CHECK(stats.mmioReads == 10U);
+    CHECK(stats.mmioReads == 11U);
     CHECK(stats.mmioWrites == 1U);
     CHECK(stats.keyboardEvents == 2U);
     CHECK(stats.keyboardEventsDropped == 0U);
     CHECK(stats.mouseEvents == 2U);
+
+    riscv32::Machine mouseClick(4096);
+    loadAndReset(mouseClick,
+                 words({encodeI(24, 1, 2, 3, 0x03), encodeI(8, 1, 2, 4, 0x03), encodeI(12, 1, 2, 5, 0x03),
+                        encodeI(16, 1, 2, 6, 0x03), encodeS(28, 2, 1, 2), encodeI(24, 1, 2, 7, 0x03),
+                        encodeI(8, 1, 2, 8, 0x03), encodeI(12, 1, 2, 9, 0x03), encodeI(16, 1, 2, 10, 0x03)}));
+    mouseClick.setRegister(1, riscv32::INPUT_BASE);
+    mouseClick.setRegister(2, riscv32::INPUT_CONTROL_NEXT_MOUSE);
+    mouseClick.setMouseState(200U, 100U, riscv32::MOUSE_BUTTON_LEFT);
+    mouseClick.setMouseState(201U, 101U, 0U);
+
+    for (int i = 0; i < 9; ++i)
+    {
+        CHECK(mouseClick.step());
+    }
+
+    CHECK(mouseClick.registerValue(3) == 1U);
+    CHECK(mouseClick.registerValue(4) == 200U);
+    CHECK(mouseClick.registerValue(5) == 100U);
+    CHECK(mouseClick.registerValue(6) == riscv32::MOUSE_BUTTON_LEFT);
+    CHECK(mouseClick.registerValue(7) == 2U);
+    CHECK(mouseClick.registerValue(8) == 201U);
+    CHECK(mouseClick.registerValue(9) == 101U);
+    CHECK(mouseClick.registerValue(10) == 0U);
 
     riscv32::Machine overflow(4096);
     loadAndReset(overflow, words({encodeI(0, 1, 2, 3, 0x03)}));

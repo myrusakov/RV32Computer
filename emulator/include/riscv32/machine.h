@@ -56,6 +56,7 @@ constexpr uint32_t INPUT_MOUSE_SEQUENCE = INPUT_BASE + 24U;
 constexpr uint32_t INPUT_CONTROL = INPUT_BASE + 28U;
 constexpr uint32_t INPUT_END = INPUT_BASE + 32U;
 constexpr std::size_t KEYBOARD_QUEUE_CAPACITY = 64U;
+constexpr std::size_t MOUSE_QUEUE_CAPACITY = 64U;
 constexpr uint32_t KEYBOARD_STATUS_COUNT_MASK = 0xffU;
 constexpr uint32_t KEYBOARD_STATUS_OVERFLOW = 1U << 31U;
 constexpr uint32_t KEY_EVENT_CODE_MASK = 0xffffU;
@@ -64,6 +65,7 @@ constexpr uint32_t KEY_EVENT_REPEAT = 1U << 17U;
 constexpr uint32_t INPUT_CONTROL_CLEAR_KEYBOARD = 1U;
 constexpr uint32_t INPUT_CONTROL_CLEAR_OVERFLOW = 1U << 1U;
 constexpr uint32_t INPUT_CONTROL_CLEAR_WHEEL = 1U << 2U;
+constexpr uint32_t INPUT_CONTROL_NEXT_MOUSE = 1U << 3U;
 constexpr uint32_t MOUSE_BUTTON_LEFT = 1U;
 constexpr uint32_t MOUSE_BUTTON_RIGHT = 1U << 1U;
 constexpr uint32_t MOUSE_BUTTON_MIDDLE = 1U << 2U;
@@ -287,6 +289,15 @@ class Machine
     bool mExtensionEnabled() const;
 
   private:
+    struct MouseEvent
+    {
+        uint32_t x = 0;
+        uint32_t y = 0;
+        uint32_t buttons = 0;
+        uint32_t sequence = 0;
+        bool coalescible = false;
+    };
+
     bool readMemory(uint32_t address, unsigned width, uint32_t& value, bool instructionFetch);
     bool writeMemory(uint32_t address, unsigned width, uint32_t value);
     bool readMapped(uint32_t address, unsigned width, uint32_t& value) const;
@@ -313,6 +324,7 @@ class Machine
     void initializeStackDiagnostics();
     bool observeStackPointer();
     uint64_t virtualMicroseconds() const;
+    void enqueueMouseEvent(bool coalescible);
 
     std::array<uint32_t, 32> _registers{};
     uint32_t _pc = ROM_BASE;
@@ -325,6 +337,9 @@ class Machine
     std::size_t _keyboardQueueHead = 0;
     std::size_t _keyboardQueueSize = 0;
     bool _keyboardQueueOverflow = false;
+    std::array<MouseEvent, MOUSE_QUEUE_CAPACITY> _mouseQueue{};
+    std::size_t _mouseQueueHead = 0;
+    std::size_t _mouseQueueSize = 0;
     uint32_t _mouseX = 0;
     uint32_t _mouseY = 0;
     uint32_t _mouseButtons = 0;

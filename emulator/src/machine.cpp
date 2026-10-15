@@ -71,6 +71,8 @@ void Machine::reset(const uint32_t entryPoint)
     _keyboardQueueHead = 0;
     _keyboardQueueSize = 0;
     _keyboardQueueOverflow = false;
+    _mouseQueueHead = 0;
+    _mouseQueueSize = 0;
     _mouseX = 0;
     _mouseY = 0;
     _mouseButtons = 0;
@@ -228,11 +230,13 @@ void Machine::setMouseState(const uint32_t x, const uint32_t y, const uint32_t b
     {
         return;
     }
+    const bool buttonTransition = buttons != _mouseButtons;
     _mouseX = x;
     _mouseY = y;
     _mouseButtons = buttons;
     ++_mouseSequence;
     ++_statistics.mouseEvents;
+    enqueueMouseEvent(!buttonTransition);
 }
 
 void Machine::addMouseWheel(const int32_t steps)
@@ -244,6 +248,31 @@ void Machine::addMouseWheel(const int32_t steps)
     _mouseWheel += static_cast<uint32_t>(steps);
     ++_mouseSequence;
     ++_statistics.mouseEvents;
+    enqueueMouseEvent(true);
+}
+
+void Machine::enqueueMouseEvent(const bool coalescible)
+{
+    const MouseEvent event{_mouseX, _mouseY, _mouseButtons, _mouseSequence, coalescible};
+
+    if (coalescible && _mouseQueueSize != 0U)
+    {
+        const std::size_t tail = (_mouseQueueHead + _mouseQueueSize - 1U) % _mouseQueue.size();
+        if (_mouseQueue[tail].coalescible && _mouseQueue[tail].buttons == event.buttons)
+        {
+            _mouseQueue[tail] = event;
+            return;
+        }
+    }
+
+    if (_mouseQueueSize == _mouseQueue.size())
+    {
+        return;
+    }
+
+    const std::size_t tail = (_mouseQueueHead + _mouseQueueSize) % _mouseQueue.size();
+    _mouseQueue[tail] = event;
+    ++_mouseQueueSize;
 }
 
 uint32_t Machine::programCounter() const
@@ -1026,6 +1055,7 @@ bool Machine::readMemory(const uint32_t address, const unsigned width, uint32_t&
     if (!instructionFetch && width == 4U && address >= INPUT_BASE && address < INPUT_END)
     {
         ++_statistics.mmioReads;
+        const MouseEvent* mouseEvent = _mouseQueueSize == 0U ? nullptr : &_mouseQueue[_mouseQueueHead];
         switch (address)
         {
         case INPUT_KEYBOARD_STATUS:
@@ -1045,19 +1075,19 @@ bool Machine::readMemory(const uint32_t address, const unsigned width, uint32_t&
             }
             break;
         case INPUT_MOUSE_X:
-            value = _mouseX;
+            value = mouseEvent == nullptr ? _mouseX : mouseEvent->x;
             break;
         case INPUT_MOUSE_Y:
-            value = _mouseY;
+            value = mouseEvent == nullptr ? _mouseY : mouseEvent->y;
             break;
         case INPUT_MOUSE_BUTTONS:
-            value = _mouseButtons;
+            value = mouseEvent == nullptr ? _mouseButtons : mouseEvent->buttons;
             break;
         case INPUT_MOUSE_WHEEL:
             value = _mouseWheel;
             break;
         case INPUT_MOUSE_SEQUENCE:
-            value = _mouseSequence;
+            value = mouseEvent == nullptr ? _mouseSequence : mouseEvent->sequence;
             break;
         case INPUT_CONTROL:
             value = 0U;
@@ -1306,6 +1336,11 @@ bool Machine::writeMemory(const uint32_t address, const unsigned width, const ui
         if ((value & INPUT_CONTROL_CLEAR_WHEEL) != 0U)
         {
             _mouseWheel = 0U;
+        }
+        if ((value & INPUT_CONTROL_NEXT_MOUSE) != 0U && _mouseQueueSize != 0U)
+        {
+            _mouseQueueHead = (_mouseQueueHead + 1U) % _mouseQueue.size();
+            --_mouseQueueSize;
         }
         return true;
     }
