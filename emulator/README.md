@@ -123,9 +123,26 @@ contains every `.MP2` map found in `fheroes2/maps`; its FAT32 directory grows to
 as many clusters as the map list requires. Selecting a map opens the original
 scenario setup screen, where difficulty, human color, class and handicap can be
 changed. Select reopens the original map list, Cancel returns to the main menu,
-and Okay retains the selected map and player settings before stopping at the
-world-loading boundary. The other game-type buttons remain visible but disabled
-until their modes are ported.
+and Okay passes the selected map and player settings to the original
+`World::LoadMapMP2()` implementation. The complete MP2 world is then present in
+memory, including its tiles, castles and players. The original
+`Interface::AdventureMap` then draws the first adventure-map frame: terrain,
+objects, heroes, castles, border and the right-side control panels. The window
+remains open until Escape is pressed. Adventure-map interaction and turn
+processing are the next porting boundary; the current input loop only handles
+Escape. The other game-type buttons remain visible but disabled until their
+modes are ported.
+
+`riscv32-fheroes2-world-load-test` exercises the same boundary headlessly. It
+chooses the first single-player MP2 map on the FAT32 image, loads it through the
+original fheroes2 world code, validates that the resulting world has map
+dimensions, tiles, castles and players, and renders one complete adventure-map
+frame:
+
+```powershell
+cmake --build cmake-build-release --target riscv32-fheroes2-world-load-test
+ctest --test-dir cmake-build-release -R "^riscv32-fheroes2-world-load-test$" --output-on-failure
+```
 
 ## Bare-metal C++ runtime
 
@@ -133,9 +150,12 @@ The `riscv32-cpp-runtime-test` target is the first C++17 guest. Startup code
 clears BSS and invokes functions from `.init_array`, so global constructors run
 before `main`. The linker reserves the top 1 MiB of RAM for the stack and a
 separate 4 KiB guard immediately below it, then exports the remaining area
-after static data as the heap. The small single-core runtime provides a
-coalescing first-fit allocator, `malloc`, `calloc`, `realloc`, `free`, and
-scalar/array `new` and `delete`.
+after static data as the heap. Both regular and RISC-V small-data sections
+(`.data`/`.sdata` and `.bss`/`.sbss`) are included before that boundary, so the
+allocator cannot overlap library globals. The small single-core runtime provides
+a first-fit allocator backed by an explicit free list. Physical-neighbor links
+make coalescing adjacent free blocks constant-time. It implements `malloc`,
+`calloc`, `realloc`, `free`, and scalar/array `new` and `delete`.
 
 On reset, the emulator fills the reserved stack and guard with distinct host-side
 patterns; this costs no virtual guest instructions. Once startup loads `sp` with

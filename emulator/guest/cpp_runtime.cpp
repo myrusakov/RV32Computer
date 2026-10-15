@@ -3,6 +3,8 @@
 
 extern "C" void* malloc(size_t size);
 extern "C" void free(void* pointer);
+extern "C" uint32_t rv32_heap_free_bytes(void);
+extern "C" uint32_t rv32_heap_largest_free_block(void);
 
 // Normally supplied by the C++ startup objects. Bare-metal guests deliberately
 // link without those objects, but libstdc++ still uses this identity when it
@@ -25,18 +27,29 @@ void runtimeWrite(const char* message)
 
 void runtimeWriteUnsigned(uint32_t value)
 {
-    char digits[10];
-    size_t count = 0U;
-    do
-    {
-        digits[count++] = static_cast<char>('0' + value % 10U);
-        value /= 10U;
-    } while (value != 0U);
-
     volatile uint32_t* const uart = reinterpret_cast<volatile uint32_t*>(0x10000000u);
-    while (count != 0U)
+    if (value == 0U)
     {
-        *uart = static_cast<uint8_t>(digits[--count]);
+        *uart = static_cast<uint8_t>('0');
+        return;
+    }
+
+    constexpr uint32_t decimalPlaces[] = {1000000000U, 100000000U, 10000000U, 1000000U, 100000U,
+                                          10000U,      1000U,      100U,      10U,      1U};
+    bool outputStarted = false;
+    for (const uint32_t place : decimalPlaces)
+    {
+        uint32_t digit = 0U;
+        while (value >= place)
+        {
+            value -= place;
+            ++digit;
+        }
+        if (digit != 0U || outputStarted)
+        {
+            *uart = static_cast<uint8_t>('0' + digit);
+            outputStarted = true;
+        }
     }
 }
 
@@ -49,9 +62,17 @@ void runtimeWriteUnsigned(uint32_t value)
     }
 }
 
-[[noreturn]] void allocationFailed()
+[[noreturn]] void allocationFailed(const size_t size, const uintptr_t caller)
 {
-    runtimeFailure("C++ allocation failed\n");
+    runtimeWrite("C++ allocation failed: requested=");
+    runtimeWriteUnsigned(static_cast<uint32_t>(size));
+    runtimeWrite(" free=");
+    runtimeWriteUnsigned(rv32_heap_free_bytes());
+    runtimeWrite(" largest_free=");
+    runtimeWriteUnsigned(rv32_heap_largest_free_block());
+    runtimeWrite(" caller=");
+    runtimeWriteUnsigned(static_cast<uint32_t>(caller));
+    runtimeFailure("\n");
 }
 } // namespace
 
@@ -61,7 +82,7 @@ void* operator new(const size_t size)
     {
         return pointer;
     }
-    allocationFailed();
+    allocationFailed(size, reinterpret_cast<uintptr_t>(__builtin_return_address(0)));
 }
 
 void* operator new[](const size_t size)

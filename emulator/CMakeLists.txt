@@ -398,9 +398,32 @@ if(RISCV_GUEST_COMPILER)
                 ${FHEROES2_RV32_PORT_INCLUDE_DIRECTORIES}
                 ${RISCV32_GUEST_TOOLCHAIN_ROOT}/include
                 ${CMAKE_CURRENT_SOURCE_DIR}/guest
-            OPTIONS ${FHEROES2_IMAGE_BENCHMARK_OPTIONS} -DRV32_ENABLE_FILESYSTEM=1 -DFHEROES2_PLATFORM_RV32=1
+                ${CMAKE_CURRENT_SOURCE_DIR}/guest/sdl_stub
+            OPTIONS ${FHEROES2_IMAGE_BENCHMARK_OPTIONS} -frtti -DRV32_ENABLE_FILESYSTEM=1 -DFHEROES2_PLATFORM_RV32=1
             LIBRARIES ${FHEROES2_IMAGE_BENCHMARK_LIBRARIES})
         add_dependencies(riscv32-fheroes2 riscv32-fheroes2-data-image)
+
+        riscv32_add_guest(riscv32-fheroes2-world-load-test fheroes2-world-load-test rv32i_zicsr
+            HOSTED_CXX INCREMENTAL
+            COMPILER ${RISCV_GUEST_CXX_COMPILER}
+            LINKER_SCRIPT guest/ram_linker.ld
+            SOURCES
+                ${FHEROES2_RV32_PORT_SOURCES}
+                guest/cpp_runtime.cpp
+                guest/heap.cpp
+                guest/newlib_stubs.cpp
+                guest/filesystem.c
+                guest/fat32.c
+                guest/block_storage.c
+            INCLUDE_DIRECTORIES
+                ${FHEROES2_RV32_PORT_INCLUDE_DIRECTORIES}
+                ${RISCV32_GUEST_TOOLCHAIN_ROOT}/include
+                ${CMAKE_CURRENT_SOURCE_DIR}/guest
+                ${CMAKE_CURRENT_SOURCE_DIR}/guest/sdl_stub
+            OPTIONS ${FHEROES2_IMAGE_BENCHMARK_OPTIONS} -frtti -DRV32_ENABLE_FILESYSTEM=1 -DFHEROES2_PLATFORM_RV32=1
+                -DFHEROES2_RV32_WORLD_LOAD_TEST=1
+            LIBRARIES ${FHEROES2_IMAGE_BENCHMARK_LIBRARIES})
+        add_dependencies(riscv32-fheroes2-world-load-test riscv32-fheroes2-data-image)
     elseif(NOT EXISTS "${FHEROES2_RV32_PORT_MANIFEST}")
         message(STATUS "fheroes2 RV32 port manifest was not found; riscv32-fheroes2 is unavailable")
     endif()
@@ -747,6 +770,23 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
         set_tests_properties(riscv32-fheroes2-original-main-menu PROPERTIES
             PASS_REGULAR_EXPRESSION "fheroes2 RV32 original main menu ready"
             TIMEOUT 30
+        )
+    endif()
+
+    if(TARGET riscv32-fheroes2-world-load-test)
+        add_dependencies(riscv32-tests riscv32-fheroes2-world-load-test)
+        add_test(
+            NAME riscv32-fheroes2-world-load-test
+            COMMAND riscv32-emulator
+                ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2-world-load-test.elf
+                --disk ${RISCV32_FHEROES2_DATA_IMAGE}
+                --mhz unlimited
+                --max-instructions 2000000000
+                --stats
+        )
+        set_tests_properties(riscv32-fheroes2-world-load-test PROPERTIES
+            PASS_REGULAR_EXPRESSION "fheroes2 MP2 world load OK"
+            TIMEOUT 240
         )
     endif()
 

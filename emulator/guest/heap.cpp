@@ -6,9 +6,12 @@
 typedef struct HeapBlock
 {
     uint32_t size;
+    struct HeapBlock* previous;
     struct HeapBlock* next;
+    struct HeapBlock* previousFree;
+    struct HeapBlock* nextFree;
     uint32_t free;
-    uint32_t reserved;
+    uint32_t reserved[2];
 } HeapBlock;
 
 extern "C"
@@ -18,6 +21,7 @@ extern "C"
 }
 
 static HeapBlock* firstBlock;
+static HeapBlock* firstFreeBlock;
 
 static uint32_t aligned_size(const size_t size)
 {
@@ -73,26 +77,45 @@ static void initialize_heap(void)
 
     firstBlock = (HeapBlock*)heapStart;
     firstBlock->size = (uint32_t)(heapEnd - heapStart - sizeof(HeapBlock));
+    firstBlock->previous = 0;
     firstBlock->next = 0;
+    firstBlock->previousFree = 0;
+    firstBlock->nextFree = 0;
     firstBlock->free = 1u;
-    firstBlock->reserved = 0u;
+    firstBlock->reserved[0] = 0u;
+    firstBlock->reserved[1] = 0u;
+    firstFreeBlock = firstBlock;
 }
 
-static void coalesce_free_blocks(void)
+static void remove_free_block(HeapBlock* const block)
 {
-    HeapBlock* block = firstBlock;
-    while (block != 0 && block->next != 0)
+    if (block->previousFree != 0)
     {
-        if (block->free != 0u && block->next->free != 0u)
-        {
-            block->size += (uint32_t)sizeof(HeapBlock) + block->next->size;
-            block->next = block->next->next;
-        }
-        else
-        {
-            block = block->next;
-        }
+        block->previousFree->nextFree = block->nextFree;
     }
+    else
+    {
+        firstFreeBlock = block->nextFree;
+    }
+
+    if (block->nextFree != 0)
+    {
+        block->nextFree->previousFree = block->previousFree;
+    }
+
+    block->previousFree = 0;
+    block->nextFree = 0;
+}
+
+static void insert_free_block(HeapBlock* const block)
+{
+    block->previousFree = 0;
+    block->nextFree = firstFreeBlock;
+    if (firstFreeBlock != 0)
+    {
+        firstFreeBlock->previousFree = block;
+    }
+    firstFreeBlock = block;
 }
 
 extern "C" void* malloc(const size_t requestedSize)
@@ -104,29 +127,68 @@ extern "C" void* malloc(const size_t requestedSize)
         return 0;
     }
 
-    HeapBlock* block = firstBlock;
+    HeapBlock* block = firstFreeBlock;
     while (block != 0)
     {
-        if (block->free != 0u && block->size >= size)
+        if (block->size >= size)
         {
+            remove_free_block(block);
+
             const uint32_t remainder = block->size - size;
             if (remainder >= sizeof(HeapBlock) + HEAP_ALIGNMENT)
             {
                 HeapBlock* next = (HeapBlock*)((uint8_t*)(block + 1) + size);
                 next->size = remainder - (uint32_t)sizeof(HeapBlock);
+                next->previous = block;
                 next->next = block->next;
+                if (next->next != 0)
+                {
+                    next->next->previous = next;
+                }
+                next->previousFree = 0;
+                next->nextFree = 0;
                 next->free = 1u;
-                next->reserved = 0u;
+                next->reserved[0] = 0u;
+                next->reserved[1] = 0u;
                 block->size = size;
                 block->next = next;
+                insert_free_block(next);
             }
             block->free = 0u;
             return block + 1;
         }
-        block = block->next;
+        block = block->nextFree;
     }
 
     return 0;
+}
+
+extern "C" uint32_t rv32_heap_free_bytes(void)
+{
+    initialize_heap();
+    uint32_t total = 0u;
+    for (HeapBlock* block = firstBlock; block != 0; block = block->next)
+    {
+        if (block->free != 0u)
+        {
+            total += block->size;
+        }
+    }
+    return total;
+}
+
+extern "C" uint32_t rv32_heap_largest_free_block(void)
+{
+    initialize_heap();
+    uint32_t largest = 0u;
+    for (HeapBlock* block = firstBlock; block != 0; block = block->next)
+    {
+        if (block->free != 0u && block->size > largest)
+        {
+            largest = block->size;
+        }
+    }
+    return largest;
 }
 
 extern "C" void free(void* const pointer)
@@ -137,8 +199,39 @@ extern "C" void free(void* const pointer)
     }
 
     HeapBlock* const block = (HeapBlock*)pointer - 1;
-    block->free = 1u;
-    coalesce_free_blocks();
+    if (block->free != 0u)
+    {
+        return;
+    }
+
+    HeapBlock* merged = block;
+    if (merged->previous != 0 && merged->previous->free != 0u)
+    {
+        HeapBlock* const previous = merged->previous;
+        remove_free_block(previous);
+        previous->size += (uint32_t)sizeof(HeapBlock) + merged->size;
+        previous->next = merged->next;
+        if (previous->next != 0)
+        {
+            previous->next->previous = previous;
+        }
+        merged = previous;
+    }
+
+    if (merged->next != 0 && merged->next->free != 0u)
+    {
+        HeapBlock* const next = merged->next;
+        remove_free_block(next);
+        merged->size += (uint32_t)sizeof(HeapBlock) + next->size;
+        merged->next = next->next;
+        if (merged->next != 0)
+        {
+            merged->next->previous = merged;
+        }
+    }
+
+    merged->free = 1u;
+    insert_free_block(merged);
 }
 
 extern "C" void* calloc(const size_t count, const size_t size)

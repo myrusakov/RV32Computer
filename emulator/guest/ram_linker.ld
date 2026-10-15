@@ -26,7 +26,9 @@ SECTIONS
 
     .data :
     {
+        PROVIDE(__global_pointer$ = . + 0x800);
         *(.data*)
+        *(.sdata*)
     } > RAM
 
     .bss (NOLOAD) :
@@ -34,6 +36,8 @@ SECTIONS
         . = ALIGN(4);
         __bss_start = .;
         *(.bss*)
+        *(.sbss*)
+        *(.scommon)
         *(COMMON)
         . = ALIGN(4);
         __bss_end = .;
