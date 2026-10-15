@@ -115,9 +115,8 @@ idle cycles instead of fabricated guest instructions. The run
 configuration opens the framebuffer window; the default N/L/H/C/Q and Escape
 keys are available alongside mouse input.
 
-Audio, first-run dialogs, settings, right-click help and the editor are
-temporarily omitted from the RV32 menu build until their platform dependencies
-are ported. New Game opens the original game-type dialog; Cancel returns to the
+Audio, first-run dialogs and the editor are temporarily omitted from the RV32
+menu build until their platform dependencies are ported. New Game opens the original game-type dialog; Cancel returns to the
 main menu, while Standard Game opens the original scenario list. The data image
 contains every `.MP2` map found in `fheroes2/maps`; its FAT32 directory grows to
 as many clusters as the map list requires. Selecting a map opens the original
@@ -130,17 +129,30 @@ memory, including its tiles, castles and players. The original
 objects, heroes, castles, border and the right-side control panels. The window
 remains open until Escape is pressed. The first RV32 branch of the original
 `Interface::AdventureMap::StartGame()` loop processes map, radar, hero/castle
-icon and status-panel events. A hero or castle can be selected from the map or
+icon, status-panel and eight-button-panel events. A hero or castle can be selected from the map or
 the icon list, the radar recenters the viewport, and the map scrolls by mouse,
 arrow keys or dragging. Selecting a destination displays the original path;
 selecting the same destination again executes that path with the original hero
-movement and camera animation. Movement consumes the route's terrain-dependent
+movement. RV32 starts at hero speed 10 so the route advances without the 32
+costly per-pixel frames used by the desktop default speed 5; the setting can be
+lowered from the now-connected System Options dialog. At speed 10 the original
+movement routine still evaluates every tile, movement cost, fog update and
+object action, but RV32 presents the completed route once instead of rebuilding
+the viewport after each tile. Movement consumes the route's terrain-dependent
 movement points, transfers the hero between world tiles, clears fog and updates
 the map, radar, hero list and status panel. Reaching an interactive map object
-currently stops the hero without applying the object's action; those actions,
-the hero/castle screens, the eight action buttons and turn processing are the
-next gameplay boundary. The other game-type buttons remain visible but disabled
-until their modes are ported.
+now enters the original `Heroes::Action()` dispatcher. The port links the
+original object rules, common dialogs, hero meeting screen and the complete
+battle module with its battle AI. Audio requests are accepted by a silent RV32
+backend because no emulated sound device exists yet. Per-object alpha fades
+complete in one final redraw on RV32 instead of redrawing the full adventure
+viewport thirteen times; the gameplay action itself remains original. Double
+clicking a hero, or clicking an already focused hero on the map, opens the
+original hero screen with the loaded army, artifacts and skills. The original
+kingdom overview and adventure, file and system dialogs are linked too. Hero
+dismissal/switching inside that screen, castle screens, save/load data, turn
+processing and strategic-map AI are the next gameplay boundary. The other
+game-type buttons remain visible but disabled until their modes are ported.
 
 `riscv32-fheroes2-world-load-test` exercises the same boundary headlessly. It
 chooses the first single-player MP2 map on the FAT32 image, loads it through the
@@ -150,7 +162,10 @@ frame. It then finds an adjacent empty tile and sends two destination
 selections through the original adventure-map cursor and click handlers. The
 test verifies that the first selection creates a visible path, the second
 starts movement, the source and destination tiles are updated and movement
-points are deducted:
+points are deducted. It then locates a loose resource on the loaded map, runs
+the original `Heroes::Action()` dispatcher and verifies that the kingdom funds
+change and the collected object disappears. It also verifies that the loaded
+hero has at least one valid army stack:
 
 ```powershell
 cmake --build cmake-build-release --target riscv32-fheroes2-world-load-test
