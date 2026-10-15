@@ -133,15 +133,24 @@ remains open until Escape is pressed. The first RV32 branch of the original
 icon and status-panel events. A hero or castle can be selected from the map or
 the icon list, the radar recenters the viewport, and the map scrolls by mouse,
 arrow keys or dragging. Selecting a destination displays the original path;
-executing that path, opening hero/castle screens, the eight action buttons and
-turn processing are the next gameplay boundary. The other game-type buttons
-remain visible but disabled until their modes are ported.
+selecting the same destination again executes that path with the original hero
+movement and camera animation. Movement consumes the route's terrain-dependent
+movement points, transfers the hero between world tiles, clears fog and updates
+the map, radar, hero list and status panel. Reaching an interactive map object
+currently stops the hero without applying the object's action; those actions,
+the hero/castle screens, the eight action buttons and turn processing are the
+next gameplay boundary. The other game-type buttons remain visible but disabled
+until their modes are ported.
 
 `riscv32-fheroes2-world-load-test` exercises the same boundary headlessly. It
 chooses the first single-player MP2 map on the FAT32 image, loads it through the
 original fheroes2 world code, validates that the resulting world has map
 dimensions, tiles, castles and players, and renders one complete adventure-map
-frame:
+frame. It then finds an adjacent empty tile and sends two destination
+selections through the original adventure-map cursor and click handlers. The
+test verifies that the first selection creates a visible path, the second
+starts movement, the source and destination tiles are updated and movement
+points are deducted:
 
 ```powershell
 cmake --build cmake-build-release --target riscv32-fheroes2-world-load-test
