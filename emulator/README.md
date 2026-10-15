@@ -128,10 +128,14 @@ and Okay passes the selected map and player settings to the original
 memory, including its tiles, castles and players. The original
 `Interface::AdventureMap` then draws the first adventure-map frame: terrain,
 objects, heroes, castles, border and the right-side control panels. The window
-remains open until Escape is pressed. Adventure-map interaction and turn
-processing are the next porting boundary; the current input loop only handles
-Escape. The other game-type buttons remain visible but disabled until their
-modes are ported.
+remains open until Escape is pressed. The first RV32 branch of the original
+`Interface::AdventureMap::StartGame()` loop processes map, radar, hero/castle
+icon and status-panel events. A hero or castle can be selected from the map or
+the icon list, the radar recenters the viewport, and the map scrolls by mouse,
+arrow keys or dragging. Selecting a destination displays the original path;
+executing that path, opening hero/castle screens, the eight action buttons and
+turn processing are the next gameplay boundary. The other game-type buttons
+remain visible but disabled until their modes are ported.
 
 `riscv32-fheroes2-world-load-test` exercises the same boundary headlessly. It
 chooses the first single-player MP2 map on the FAT32 image, loads it through the
