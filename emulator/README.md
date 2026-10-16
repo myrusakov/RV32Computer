@@ -126,8 +126,10 @@ and Okay passes the selected map and player settings to the original
 `World::LoadMapMP2()` implementation. The complete MP2 world is then present in
 memory, including its tiles, castles and players. The original
 `Interface::AdventureMap` then draws the first adventure-map frame: terrain,
-objects, heroes, castles, border and the right-side control panels. The window
-remains open until Escape is pressed. The first RV32 branch of the original
+objects, neutral monster armies and their shadows, heroes, castles, border and
+the right-side control panels. The original timed map-object animation index is
+advanced while the map is idle. The window remains open until Escape is
+pressed. The first RV32 branch of the original
 `Interface::AdventureMap::StartGame()` loop processes map, radar, hero/castle
 icon, status-panel and eight-button-panel events. A hero or castle can be selected from the map or
 the icon list, the radar recenters the viewport, and the map scrolls by mouse,
@@ -148,11 +150,14 @@ backend because no emulated sound device exists yet. Per-object alpha fades
 complete in one final redraw on RV32 instead of redrawing the full adventure
 viewport thirteen times; the gameplay action itself remains original. Double
 clicking a hero, or clicking an already focused hero on the map, opens the
-original hero screen with the loaded army, artifacts and skills. The original
-kingdom overview and adventure, file and system dialogs are linked too. Hero
-dismissal/switching inside that screen, castle screens, save/load data, turn
-processing and strategic-map AI are the next gameplay boundary. The other
-game-type buttons remain visible but disabled until their modes are ported.
+original hero screen with the loaded army, artifacts and skills. Switching and
+dismissal use the original hero-dialog results. Selecting an already focused
+castle opens the original town screen, including its garrison, buildings,
+resources, construction, tavern, well and mage-guild modules. The original
+kingdom overview and adventure, file and system dialogs are linked too.
+Save/load data, turn processing and strategic-map AI are the next gameplay
+boundary. The other game-type buttons remain visible but disabled until their
+modes are ported.
 
 `riscv32-fheroes2-world-load-test` exercises the same boundary headlessly. It
 chooses the first single-player MP2 map on the FAT32 image, loads it through the
@@ -165,7 +170,9 @@ starts movement, the source and destination tiles are updated and movement
 points are deducted. It then locates a loose resource on the loaded map, runs
 the original `Heroes::Action()` dispatcher and verifies that the kingdom funds
 change and the collected object disappears. It also verifies that the loaded
-hero has at least one valid army stack:
+hero has at least one valid army stack, that derived neutral-monster and dialog
+button resources exist, and that the original hero and castle screens render
+without entering their modal input loops:
 
 ```powershell
 cmake --build cmake-build-release --target riscv32-fheroes2-world-load-test

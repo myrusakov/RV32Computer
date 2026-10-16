@@ -785,7 +785,7 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
                 --stats
         )
         set_tests_properties(riscv32-fheroes2-world-load-test PROPERTIES
-            PASS_REGULAR_EXPRESSION "fheroes2 original resource action OK"
+            PASS_REGULAR_EXPRESSION "fheroes2 original hero dialog OK"
             TIMEOUT 240
         )
     endif()
