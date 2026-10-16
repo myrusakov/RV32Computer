@@ -155,9 +155,15 @@ dismissal use the original hero-dialog results. Selecting an already focused
 castle opens the original town screen, including its garrison, buildings,
 resources, construction, tavern, well and mage-guild modules. The original
 kingdom overview and adventure, file and system dialogs are linked too.
-Save/load data, turn processing and strategic-map AI are the next gameplay
-boundary. The other game-type buttons remain visible but disabled until their
-modes are ported.
+The End Turn button now enters the original strategic AI planner for every
+active computer kingdom. Once all opponents finish, `World::NewDay()` applies
+the original daily, weekly and monthly updates, including income, creature
+growth and restored hero movement, before control returns to the human player.
+The original victory and loss conditions are checked between turns; RV32 omits
+only the desktop victory/defeat videos and returns directly to the main menu
+after the result dialog. Save/load data are the next gameplay boundary. The
+other game-type buttons remain visible but disabled until their modes are
+ported.
 
 `riscv32-fheroes2-world-load-test` exercises the same boundary headlessly. It
 chooses the first single-player MP2 map on the FAT32 image, loads it through the
@@ -172,7 +178,9 @@ the original `Heroes::Action()` dispatcher and verifies that the kingdom funds
 change and the collected object disappears. It also verifies that the loaded
 hero has at least one valid army stack, that derived neutral-monster and dialog
 button resources exist, and that the original hero and castle screens render
-without entering their modal input loops:
+without entering their modal input loops. Finally it runs every computer
+kingdom through the original strategic AI on a small map, advances the world
+to day two, and verifies the date and restored human-hero movement:
 
 ```powershell
 cmake --build cmake-build-release --target riscv32-fheroes2-world-load-test
