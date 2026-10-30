@@ -178,7 +178,11 @@ the original `Heroes::Action()` dispatcher and verifies that the kingdom funds
 change and the collected object disappears. It also verifies that the loaded
 hero has at least one valid army stack, that derived neutral-monster and dialog
 button resources exist, and that the original hero and castle screens render
-without entering their modal input loops. Finally it runs every computer
+without entering their modal input loops. The test then replaces one neutral
+stack with a deterministic one-peasant guard and passes the encounter through
+the original `Heroes::Action()` and `Battle::Loader()` path in headless
+auto-combat mode. It checks the gained experience, surviving army and removed
+map object. Normal gameplay remains interactive. Finally it runs every computer
 kingdom through the original strategic AI on a small map, advances the world
 to day two, and verifies the date and restored human-hero movement:
 
