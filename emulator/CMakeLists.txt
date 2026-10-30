@@ -780,12 +780,14 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
             COMMAND riscv32-emulator
                 ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2-world-load-test.elf
                 --disk ${RISCV32_FHEROES2_DATA_IMAGE}
-                --mhz unlimited
+                --mhz 50
+                --turbo
                 --max-instructions 2000000000
                 --stats
+                --framebuffer-dump ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2-rendered-siege.ppm
         )
         set_tests_properties(riscv32-fheroes2-world-load-test PROPERTIES
-            PASS_REGULAR_EXPRESSION "fheroes2 original neutral battle OK.*fheroes2 turn rollover OK"
+            PASS_REGULAR_EXPRESSION "fheroes2 original neutral battle OK.*fheroes2 turn rollover OK.*fheroes2 rendered field battle OK.*fheroes2 rendered siege battle OK"
             TIMEOUT 240
         )
     endif()

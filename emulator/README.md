@@ -145,7 +145,10 @@ movement points, transfers the hero between world tiles, clears fog and updates
 the map, radar, hero list and status panel. Reaching an interactive map object
 now enters the original `Heroes::Action()` dispatcher. The port links the
 original object rules, common dialogs, hero meeting screen and the complete
-battle module with its battle AI. Audio requests are accepted by a silent RV32
+battle module with its battle AI. The RV32 entry point disables the engine's
+first-run auto-resolve default, so encounters enter the manual battlefield;
+the `AUTO` control can still enable AI combat from inside a battle. Audio
+requests are accepted by a silent RV32
 backend because no emulated sound device exists yet. Per-object alpha fades
 complete in one final redraw on RV32 instead of redrawing the full adventure
 viewport thirteen times; the gameplay action itself remains original. Double
@@ -182,9 +185,14 @@ without entering their modal input loops. The test then replaces one neutral
 stack with a deterministic one-peasant guard and passes the encounter through
 the original `Heroes::Action()` and `Battle::Loader()` path in headless
 auto-combat mode. It checks the gained experience, surviving army and removed
-map object. Normal gameplay remains interactive. Finally it runs every computer
-kingdom through the original strategic AI on a small map, advances the world
-to day two, and verifies the date and restored human-hero movement:
+map object. Normal gameplay remains interactive. After advancing the world to
+day two, the test runs a fully rendered field battle and a castle siege using
+the original battle AI and interface. The siege includes a real hero commander,
+catapult, walls and towers. It executes at a virtual 50 MHz with turbo pacing so
+animation timers advance without throttling the host, and writes the final
+frame to `guest/fheroes2-rendered-siege.ppm`. The test also runs every computer
+kingdom through the original strategic AI and verifies the date and restored
+human-hero movement:
 
 ```powershell
 cmake --build cmake-build-release --target riscv32-fheroes2-world-load-test
