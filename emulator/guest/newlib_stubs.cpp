@@ -12,13 +12,11 @@
 
 extern "C" int _open(const char* const path, const int flags, ...)
 {
-    if ((flags & O_ACCMODE) != O_RDONLY)
-    {
-        errno = EROFS;
-        return -1;
-    }
-
-    const int fileDescriptor = rv32_filesystem_open(path);
+    const int accessMode = flags & O_ACCMODE;
+    const int readable = accessMode == O_RDONLY || accessMode == O_RDWR;
+    const int writable = accessMode == O_WRONLY || accessMode == O_RDWR;
+    const int fileDescriptor = rv32_filesystem_open_mode(path, readable, writable, (flags & O_CREAT) != 0,
+                                                         (flags & O_TRUNC) != 0, (flags & O_APPEND) != 0);
     if (fileDescriptor < 0)
     {
         errno = ENOENT;
@@ -89,6 +87,7 @@ extern "C" ssize_t _read(const int file, void* const buffer, const size_t count)
     }
     return static_cast<ssize_t>(bytesRead);
 }
+
 #else
 extern "C" int _close(int)
 {
@@ -119,13 +118,24 @@ extern "C" ssize_t _read(int, void*, size_t)
 {
     return -1;
 }
+
 #endif
 
 extern "C" ssize_t _write(const int file, const void* const buffer, const size_t count)
 {
     if (file != 1 && file != 2)
     {
+#if defined(RV32_ENABLE_FILESYSTEM)
+        const int32_t bytesWritten = rv32_filesystem_write(file, buffer, static_cast<uint32_t>(count));
+        if (bytesWritten < 0)
+        {
+            errno = EIO;
+            return -1;
+        }
+        return static_cast<ssize_t>(bytesWritten);
+#else
         return -1;
+#endif
     }
 
     const uint8_t* const bytes = static_cast<const uint8_t*>(buffer);

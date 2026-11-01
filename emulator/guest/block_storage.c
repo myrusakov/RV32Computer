@@ -19,6 +19,7 @@
 
 #define STORAGE_COMMAND_READ 1u
 #define STORAGE_COMMAND_READ_PIO 2u
+#define STORAGE_COMMAND_WRITE 3u
 #define STORAGE_STATUS_PRESENT 1u
 #define STORAGE_STATUS_BUSY (1u << 1u)
 #define STORAGE_STATUS_ERROR (1u << 2u)
@@ -136,4 +137,38 @@ int block_storage_read(const uint32_t firstSector, const uint32_t sectorCount, v
 
     return block_storage_read_succeeded();
 #endif
+}
+
+int block_storage_start_write(const uint32_t firstSector, const uint32_t sectorCount, const void* const source)
+{
+    if (!block_storage_is_present() || sectorCount == 0u || source == 0)
+    {
+        return 0;
+    }
+    if ((STORAGE_STATUS & STORAGE_STATUS_BUSY) != 0u)
+    {
+        return 0;
+    }
+
+    STORAGE_SECTOR_LOW = firstSector;
+    STORAGE_SECTOR_HIGH = 0u;
+    STORAGE_DESTINATION = (uint32_t)(uintptr_t)source;
+    STORAGE_COUNT = sectorCount;
+    STORAGE_COMMAND = STORAGE_COMMAND_WRITE;
+
+    return (STORAGE_STATUS & (STORAGE_STATUS_BUSY | STORAGE_STATUS_ERROR)) == STORAGE_STATUS_BUSY;
+}
+
+int block_storage_write(const uint32_t firstSector, const uint32_t sectorCount, const void* const source)
+{
+    if (!block_storage_start_write(firstSector, sectorCount, source))
+    {
+        return 0;
+    }
+
+    while (block_storage_is_busy())
+    {
+    }
+
+    return block_storage_read_succeeded();
 }

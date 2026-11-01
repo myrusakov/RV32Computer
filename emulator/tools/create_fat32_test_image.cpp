@@ -453,7 +453,8 @@ void createFileSystemInformation(std::vector<uint8_t>& image, const uint32_t add
 
 void createAllocationTables(std::vector<uint8_t>& image, const uint32_t heroes2ClusterCount,
                             const uint32_t mapsDirectoryCluster, const uint32_t mapsDirectoryClusterCount,
-                            const std::vector<ImportedMap>& maps)
+                            const std::vector<ImportedMap>& maps, const uint32_t filesDirectoryCluster,
+                            const uint32_t saveDirectoryCluster)
 {
     for (uint32_t fatIndex = 0U; fatIndex < FAT_COUNT; ++fatIndex)
     {
@@ -490,10 +491,13 @@ void createAllocationTables(std::vector<uint8_t>& image, const uint32_t heroes2C
                 }
             }
         }
+        writeFatEntry(image, fatIndex, filesDirectoryCluster, 0x0fffffffU);
+        writeFatEntry(image, fatIndex, saveDirectoryCluster, 0x0fffffffU);
     }
 }
 
-void createRootDirectory(std::vector<uint8_t>& image, const uint32_t mapsDirectoryCluster)
+void createRootDirectory(std::vector<uint8_t>& image, const uint32_t mapsDirectoryCluster,
+                         const uint32_t filesDirectoryCluster)
 {
     const std::size_t rootOffset = clusterOffset(ROOT_CLUSTER);
     writeDirectoryEntry(image, rootOffset, "HEROES  TXT", 0x20U, TEXT_FILE_FIRST_CLUSTER, TEXT_FILE_SIZE);
@@ -502,6 +506,21 @@ void createRootDirectory(std::vector<uint8_t>& image, const uint32_t mapsDirecto
     {
         writeDirectoryEntry(image, rootOffset + 64U, "MAPS       ", 0x10U, mapsDirectoryCluster, 0U);
     }
+    writeDirectoryEntry(image, rootOffset + (mapsDirectoryCluster != 0U ? 96U : 64U), "FILES      ", 0x10U,
+                        filesDirectoryCluster, 0U);
+}
+
+void createSaveDirectories(std::vector<uint8_t>& image, const uint32_t filesDirectoryCluster,
+                           const uint32_t saveDirectoryCluster)
+{
+    const std::size_t filesOffset = clusterOffset(filesDirectoryCluster);
+    writeDirectoryEntry(image, filesOffset, ".          ", 0x10U, filesDirectoryCluster, 0U);
+    writeDirectoryEntry(image, filesOffset + 32U, "..         ", 0x10U, ROOT_CLUSTER, 0U);
+    writeDirectoryEntry(image, filesOffset + 64U, "SAVE       ", 0x10U, saveDirectoryCluster, 0U);
+
+    const std::size_t saveOffset = clusterOffset(saveDirectoryCluster);
+    writeDirectoryEntry(image, saveOffset, ".          ", 0x10U, saveDirectoryCluster, 0U);
+    writeDirectoryEntry(image, saveOffset + 32U, "..         ", 0x10U, filesDirectoryCluster, 0U);
 }
 
 void createMapsDirectory(std::vector<uint8_t>& image, const uint32_t mapsDirectoryCluster,
@@ -614,6 +633,8 @@ int main(const int argc, char** const argv)
         map.firstCluster = nextFreeCluster;
         nextFreeCluster += clusterCountForSize(map.contents.size());
     }
+    const uint32_t filesDirectoryCluster = nextFreeCluster++;
+    const uint32_t saveDirectoryCluster = nextFreeCluster++;
     const uint32_t additionalAllocatedClusterCount = nextFreeCluster - HEROES2_AGG_FILE_CLUSTER;
     const uint32_t fatEntryCount = static_cast<uint32_t>(FAT_SECTORS * SECTOR_SIZE / 4U);
     const uint32_t dataClusterLimit = TOTAL_SECTORS - DATA_FIRST_SECTOR + 2U;
@@ -627,10 +648,12 @@ int main(const int argc, char** const argv)
     std::vector<uint8_t> image(static_cast<std::size_t>(TOTAL_SECTORS) * SECTOR_SIZE, 0U);
     createBootSector(image);
     createFileSystemInformation(image, additionalAllocatedClusterCount, nextFreeCluster);
-    createAllocationTables(image, heroes2ClusterCount, mapsDirectoryCluster, mapsDirectoryClusterCount, maps);
-    createRootDirectory(image, mapsDirectoryCluster);
+    createAllocationTables(image, heroes2ClusterCount, mapsDirectoryCluster, mapsDirectoryClusterCount, maps,
+                           filesDirectoryCluster, saveDirectoryCluster);
+    createRootDirectory(image, mapsDirectoryCluster, filesDirectoryCluster);
     createDataDirectory(image, static_cast<uint32_t>(syntheticAgg.size()), static_cast<uint32_t>(heroes2Agg.size()));
     createMapsDirectory(image, mapsDirectoryCluster, maps);
+    createSaveDirectories(image, filesDirectoryCluster, saveDirectoryCluster);
     writeBytes(image, clusterOffset(AGG_FILE_CLUSTER), syntheticAgg);
     writeBytes(image, clusterOffset(LONG_NAME_AGG_FILE_CLUSTER), syntheticAgg);
     writeBytes(image, clusterOffset(HEROES2_AGG_FILE_CLUSTER), heroes2Agg);

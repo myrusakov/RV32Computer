@@ -82,13 +82,15 @@ struct Options
     std::string statsJsonPath;
     std::string framebufferDumpPath;
     std::string diskImagePath;
+    bool diskWriteback = false;
 };
 
 void printUsage(const char* executable)
 {
     std::cerr << "Usage: " << executable
               << " <program.elf> [--mhz N|unlimited] [--ram-mib N] [--max-instructions N] [--enable-m] [--stats]"
-                 " [--max-frames N] [--stats-json FILE] [--framebuffer-dump FILE] [--disk FILE] [--window]"
+                 " [--max-frames N] [--stats-json FILE] [--framebuffer-dump FILE] [--disk FILE]"
+                 " [--disk-writeback] [--window]"
                  " [--turbo] [--profile] [--profile-top N]\n";
 }
 
@@ -171,6 +173,10 @@ bool parseOptions(const int argc, char** argv, Options& options)
                 return false;
             }
         }
+        else if (argument == "--disk-writeback")
+        {
+            options.diskWriteback = true;
+        }
         else if (argument == "--mhz" && i + 1 < argc)
         {
             const std::string speed = argv[++i];
@@ -217,7 +223,7 @@ bool parseOptions(const int argc, char** argv, Options& options)
             return false;
         }
     }
-    return true;
+    return !options.diskWriteback || !options.diskImagePath.empty();
 }
 
 bool readDiskImage(const std::string& path, std::vector<uint8_t>& image, std::string& error)
@@ -238,6 +244,24 @@ bool readDiskImage(const std::string& path, std::vector<uint8_t>& image, std::st
     if (image.empty())
     {
         error = "Disk image is empty: " + path;
+        return false;
+    }
+    return true;
+}
+
+bool writeDiskImage(const std::string& path, const std::vector<uint8_t>& image, std::string& error)
+{
+    std::ofstream output(path, std::ios::out | std::ios::binary | std::ios::trunc);
+    if (!output)
+    {
+        error = "Cannot open disk image for writing: " + path;
+        return false;
+    }
+
+    output.write(reinterpret_cast<const char*>(image.data()), static_cast<std::streamsize>(image.size()));
+    if (!output)
+    {
+        error = "Cannot write disk image: " + path;
         return false;
     }
     return true;
@@ -457,7 +481,8 @@ void printStatistics(const riscv32::Machine& machine, const Options& options, co
         output << std::defaultfloat;
     }
 
-    if (machine.storageSectorCount() != 0U || stats.storageReadCommands != 0U || stats.storageErrors != 0U)
+    if (machine.storageSectorCount() != 0U || stats.storageReadCommands != 0U || stats.storageWriteCommands != 0U ||
+        stats.storageErrors != 0U)
     {
         printSection(output, "Block storage");
         printMetric(output, "Mounted sectors", machine.storageSectorCount());
@@ -465,9 +490,12 @@ void printStatistics(const riscv32::Machine& machine, const Options& options, co
         printMetric(output, "Read commands", stats.storageReadCommands);
         printMetric(output, "DMA read commands", stats.storageDmaReadCommands);
         printMetric(output, "PIO read commands", stats.storagePioReadCommands);
+        printMetric(output, "Write commands", stats.storageWriteCommands);
         printMetric(output, "Completed commands", stats.storageCompletedCommands);
         printMetric(output, "Sectors read", stats.storageSectorsRead);
         printMetric(output, "Bytes read", stats.storageBytesRead);
+        printMetric(output, "Sectors written", stats.storageSectorsWritten);
+        printMetric(output, "Bytes written", stats.storageBytesWritten);
         printMetric(output, "Busy cycles", stats.storageCyclesBusy);
         printMetric(output, "Errors", stats.storageErrors);
         output << std::fixed << std::setprecision(2);
@@ -704,10 +732,13 @@ bool writeStatisticsJson(const std::string& path, const riscv32::Machine& machin
         << ",\n    \"read_commands\": " << stats.storageReadCommands
         << ",\n    \"dma_read_commands\": " << stats.storageDmaReadCommands
         << ",\n    \"pio_read_commands\": " << stats.storagePioReadCommands
+        << ",\n    \"write_commands\": " << stats.storageWriteCommands
         << ",\n    \"completed_commands\": " << stats.storageCompletedCommands
         << ",\n    \"sectors_read\": " << stats.storageSectorsRead
-        << ",\n    \"bytes_read\": " << stats.storageBytesRead << ",\n    \"busy_cycles\": " << stats.storageCyclesBusy
-        << ",\n    \"errors\": " << stats.storageErrors
+        << ",\n    \"bytes_read\": " << stats.storageBytesRead
+        << ",\n    \"sectors_written\": " << stats.storageSectorsWritten
+        << ",\n    \"bytes_written\": " << stats.storageBytesWritten
+        << ",\n    \"busy_cycles\": " << stats.storageCyclesBusy << ",\n    \"errors\": " << stats.storageErrors
         << ",\n    \"busy_ratio\": " << ratio(stats.storageCyclesBusy, stats.cycles)
         << "\n  },\n  \"interrupts\": {\n    \"machine_timer\": " << stats.machineTimerInterrupts
         << ",\n    \"machine_external\": " << stats.machineExternalInterrupts
@@ -992,6 +1023,16 @@ int main(const int argc, char** argv)
     {
         std::string error;
         if (!writeFramebufferPpm(options.framebufferDumpPath, machine, error))
+        {
+            std::cerr << error << '\n';
+            return 4;
+        }
+    }
+
+    if (options.diskWriteback && machine.storageDirty())
+    {
+        std::string error;
+        if (!writeDiskImage(options.diskImagePath, machine.storageImage(), error))
         {
             std::cerr << error << '\n';
             return 4;

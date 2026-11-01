@@ -678,6 +678,32 @@ void testBlockStorage()
     CHECK(machine.statistics().storageCyclesBusy == riscv32::STORAGE_SECTOR_SIZE);
     CHECK(machine.statistics().storageErrors == 0U);
 
+    std::vector<uint8_t> replacement(riscv32::STORAGE_SECTOR_SIZE);
+    for (std::size_t i = 0; i < replacement.size(); ++i)
+    {
+        replacement[i] = static_cast<uint8_t>((i * 19U + 3U) & 0xffU);
+    }
+    constexpr uint32_t source = riscv32::RAM_BASE + 1024U;
+    loadAndReset(machine, words({encodeS(0, 2, 1, 2), encodeS(4, 3, 1, 2), encodeS(8, 4, 1, 2), encodeS(12, 5, 1, 2),
+                                 encodeS(16, 6, 1, 2), encodeI(20, 1, 2, 7, 0x03), encodeI(2, 7, 7, 8),
+                                 encodeB(-8, 0, 8, 1), 0x00100073U}));
+    CHECK(machine.loadImage(source, replacement));
+    machine.setRegister(1, riscv32::STORAGE_BASE);
+    machine.setRegister(2, 0U);
+    machine.setRegister(3, 0U);
+    machine.setRegister(4, source);
+    machine.setRegister(5, 1U);
+    machine.setRegister(6, riscv32::STORAGE_COMMAND_WRITE);
+    for (int i = 0; i < 1000 && machine.step(); ++i)
+    {
+    }
+    CHECK(machine.stopReason() == riscv32::StopReason::ebreak);
+    CHECK(machine.storageDirty());
+    CHECK(std::equal(replacement.begin(), replacement.end(), machine.storageImage().begin()));
+    CHECK(machine.statistics().storageWriteCommands == 1U);
+    CHECK(machine.statistics().storageSectorsWritten == 1U);
+    CHECK(machine.statistics().storageBytesWritten == riscv32::STORAGE_SECTOR_SIZE);
+
     riscv32::Machine noMedia(4096);
     loadAndReset(noMedia, words({encodeS(16, 2, 1, 2), encodeI(20, 1, 2, 3, 0x03), encodeI(36, 1, 2, 4, 0x03)}));
     noMedia.setRegister(1, riscv32::STORAGE_BASE);

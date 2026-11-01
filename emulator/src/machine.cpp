@@ -116,6 +116,7 @@ void Machine::reset(const uint32_t entryPoint)
     _storageInterruptPending = false;
     _storagePioData = 0U;
     _storagePioDataReady = false;
+    _storageDirty = false;
     initializeStackDiagnostics();
     _stopReason = StopReason::none;
     _error.clear();
@@ -193,6 +194,7 @@ void Machine::mountStorageImage(std::vector<uint8_t> image)
     _storageInterruptPending = false;
     _storagePioData = 0U;
     _storagePioDataReady = false;
+    _storageDirty = false;
 }
 
 void Machine::setUartOutput(std::function<void(uint8_t)> output)
@@ -340,6 +342,16 @@ uint32_t Machine::paletteColor(const std::size_t index) const
 uint64_t Machine::storageSectorCount() const
 {
     return _storageImage.size() / STORAGE_SECTOR_SIZE;
+}
+
+const std::vector<uint8_t>& Machine::storageImage() const
+{
+    return _storageImage;
+}
+
+bool Machine::storageDirty() const
+{
+    return _storageDirty;
 }
 
 bool Machine::stackDiagnosticsAvailable() const
@@ -781,7 +793,7 @@ bool Machine::startStorage(const uint32_t command)
 
     _storageError = STORAGE_ERROR_NONE;
     _storageInterruptPending = false;
-    if (command != STORAGE_COMMAND_READ && command != STORAGE_COMMAND_READ_PIO)
+    if (command != STORAGE_COMMAND_READ && command != STORAGE_COMMAND_READ_PIO && command != STORAGE_COMMAND_WRITE)
     {
         setStorageError(STORAGE_ERROR_INVALID_COMMAND);
         return true;
@@ -800,7 +812,7 @@ bool Machine::startStorage(const uint32_t command)
 
     const uint64_t byteCount = static_cast<uint64_t>(_storageCount) * STORAGE_SECTOR_SIZE;
     const uint64_t destinationEnd = static_cast<uint64_t>(_storageDestination) + byteCount;
-    if (command == STORAGE_COMMAND_READ &&
+    if ((command == STORAGE_COMMAND_READ || command == STORAGE_COMMAND_WRITE) &&
         (_storageDestination < RAM_BASE || destinationEnd > static_cast<uint64_t>(RAM_BASE) + _ram.size()))
     {
         setStorageError(STORAGE_ERROR_INVALID_BUFFER);
@@ -811,14 +823,19 @@ bool Machine::startStorage(const uint32_t command)
     _storageTransferOffset = 0U;
     _storageBusy = true;
     _storagePioDataReady = false;
-    ++_statistics.storageReadCommands;
     if (command == STORAGE_COMMAND_READ)
     {
+        ++_statistics.storageReadCommands;
         ++_statistics.storageDmaReadCommands;
+    }
+    else if (command == STORAGE_COMMAND_READ_PIO)
+    {
+        ++_statistics.storageReadCommands;
+        ++_statistics.storagePioReadCommands;
     }
     else
     {
-        ++_statistics.storagePioReadCommands;
+        ++_statistics.storageWriteCommands;
     }
     return true;
 }
@@ -855,14 +872,30 @@ void Machine::tickStorage()
         return;
     }
 
-    const uint64_t sourceOffset = _storageSector * STORAGE_SECTOR_SIZE + _storageTransferOffset;
-    const uint64_t destinationOffset = static_cast<uint64_t>(_storageDestination - RAM_BASE) + _storageTransferOffset;
-    _ram[static_cast<std::size_t>(destinationOffset)] = _storageImage[static_cast<std::size_t>(sourceOffset)];
+    const uint64_t storageOffset = _storageSector * STORAGE_SECTOR_SIZE + _storageTransferOffset;
+    const uint64_t ramOffset = static_cast<uint64_t>(_storageDestination - RAM_BASE) + _storageTransferOffset;
+    if (_storageActiveCommand == STORAGE_COMMAND_WRITE)
+    {
+        _storageImage[static_cast<std::size_t>(storageOffset)] = _ram[static_cast<std::size_t>(ramOffset)];
+        _storageDirty = true;
+        ++_statistics.storageBytesWritten;
+    }
+    else
+    {
+        _ram[static_cast<std::size_t>(ramOffset)] = _storageImage[static_cast<std::size_t>(storageOffset)];
+        ++_statistics.storageBytesRead;
+    }
     ++_storageTransferOffset;
-    ++_statistics.storageBytesRead;
     if (_storageTransferOffset % STORAGE_SECTOR_SIZE == 0U)
     {
-        ++_statistics.storageSectorsRead;
+        if (_storageActiveCommand == STORAGE_COMMAND_WRITE)
+        {
+            ++_statistics.storageSectorsWritten;
+        }
+        else
+        {
+            ++_statistics.storageSectorsRead;
+        }
     }
 
     if (_storageTransferOffset == byteCount)

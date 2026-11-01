@@ -109,6 +109,7 @@ constexpr uint32_t STORAGE_END = STORAGE_BASE + 56U;
 constexpr uint32_t STORAGE_SECTOR_SIZE = 512U;
 constexpr uint32_t STORAGE_COMMAND_READ = 1U;
 constexpr uint32_t STORAGE_COMMAND_READ_PIO = 2U;
+constexpr uint32_t STORAGE_COMMAND_WRITE = 3U;
 constexpr uint32_t STORAGE_STATUS_PRESENT = 1U;
 constexpr uint32_t STORAGE_STATUS_BUSY = 1U << 1U;
 constexpr uint32_t STORAGE_STATUS_ERROR = 1U << 2U;
@@ -235,9 +236,12 @@ struct Statistics
     uint64_t storageReadCommands = 0;
     uint64_t storageDmaReadCommands = 0;
     uint64_t storagePioReadCommands = 0;
+    uint64_t storageWriteCommands = 0;
     uint64_t storageCompletedCommands = 0;
     uint64_t storageSectorsRead = 0;
     uint64_t storageBytesRead = 0;
+    uint64_t storageSectorsWritten = 0;
+    uint64_t storageBytesWritten = 0;
     uint64_t storageCyclesBusy = 0;
     uint64_t storageErrors = 0;
     uint64_t machineTimerInterrupts = 0;
@@ -280,6 +284,8 @@ class Machine
     const std::vector<uint8_t>& framebuffer() const;
     uint32_t paletteColor(std::size_t index) const;
     uint64_t storageSectorCount() const;
+    const std::vector<uint8_t>& storageImage() const;
+    bool storageDirty() const;
     bool stackDiagnosticsAvailable() const;
     bool stackTrackingActive() const;
     uint64_t stackHighWaterBytes() const;
@@ -390,6 +396,7 @@ class Machine
     bool _storageInterruptPending = false;
     uint8_t _storagePioData = 0;
     bool _storagePioDataReady = false;
+    bool _storageDirty = false;
     bool _stackDiagnosticsAvailable = false;
     bool _stackTrackingActive = false;
     bool _stackGuardViolated = false;

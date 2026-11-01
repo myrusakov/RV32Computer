@@ -20,11 +20,11 @@ Implemented in v0.1:
 - 640 x 480, 8-bit indexed framebuffer with a 256-color palette;
 - keyboard and mouse event queues;
 - asynchronous rectangle fill, copy, transparent-copy and fheroes2 transform-copy blitter;
-- read-only block storage backed by a host disk image, with comparable DMA and
-  byte-wide PIO transfer modes;
-- a small guest-side read-only FAT32 driver with 8.3 and VFAT long names,
-  subdirectories, directory enumeration, cluster chains and seekable Newlib
-  file access;
+- block storage backed by a host disk image, with DMA reads/writes and a
+  comparable byte-wide PIO read mode;
+- a small guest-side FAT32 driver with 8.3 writes, 8.3 and VFAT long-name
+  reads, subdirectories, directory enumeration, cluster allocation and
+  seekable Newlib file access;
 - unlimited or any positive integer MHz pacing mode;
 - instruction, cycle, memory, branch and MMIO counters;
 - per-instruction RV32I/RV32M and per-frame profiling with console and JSON
@@ -114,6 +114,21 @@ iterations arm the machine timer and execute `WFI`, so waiting time appears as
 idle cycles instead of fabricated guest instructions. The run
 configuration opens the framebuffer window; the default N/L/H/C/Q and Escape
 keys are available alongside mouse input.
+
+The `fheroes2 RV32` Rider configuration follows the Debug or Release CMake
+profile selected in Rider and includes `--disk-writeback`. It mounts
+`guest/fheroes2-user-data.img` from that profile's build directory, a persistent
+copy initialized from the generated base image. Rebuilding maps, AGG import
+tools or the guest can regenerate `fheroes2-data.img`, but never overwrites this
+user image. Settings are stored as `/fheroes2.cfg`, and the fixed RV32 save slot is
+`/files/save/RV32SAVE.sav`. The Save button writes that slot; Quick Save uses
+`QUICKSAV.sav`; the adventure-map Load button and main-menu Load Game read the
+fixed slot. RV32 saves are serialized before touching the previous slot, then
+written to `RV32TMP.sav` and installed with one FAT directory-entry replacement;
+the window displays `Saving...` during this synchronous operation. Debug and
+Release have separate build directories and therefore separate persistent disk
+images. Delete a profile's `fheroes2-user-data.img` explicitly if a fresh image
+is desired.
 
 Audio, first-run dialogs and the editor are temporarily omitted from the RV32
 menu build until their platform dependencies are ported. New Game opens the original game-type dialog; Cancel returns to the
@@ -547,6 +562,7 @@ riscv32-emulator <program.elf>
   [--stats-json FILE]
   [--framebuffer-dump FILE]
   [--disk FILE]
+  [--disk-writeback]
   [--window]
   [--turbo]
   [--profile]
@@ -712,9 +728,11 @@ framebuffer counters, but not in CPU load/store counts.
 
 ## Block storage
 
-`--disk FILE` mounts a nonempty host file as a read-only raw disk image. A final
-partial sector is padded with zero bytes in memory, so the guest always sees an
-integer number of 512-byte sectors. The original host file is never modified.
+`--disk FILE` mounts a nonempty host file as a raw disk image. A final partial
+sector is padded with zero bytes in memory, so the guest always sees an integer
+number of 512-byte sectors. By default the host file is never modified.
+`--disk-writeback` explicitly writes a dirty in-memory image back to the same
+file when execution stops; it is rejected unless `--disk FILE` is present.
 
 The asynchronous block controller uses 32-bit MMIO registers:
 
@@ -722,9 +740,9 @@ The asynchronous block controller uses 32-bit MMIO registers:
 | --- | --- | --- |
 | `0x10006000` | read/write | starting sector, low 32 bits |
 | `0x10006004` | read/write | starting sector, high 32 bits |
-| `0x10006008` | read/write | destination byte address in RAM |
-| `0x1000600c` | read/write | number of sectors to read |
-| `0x10006010` | read/write | command: 1 DMA read, 2 PIO read |
+| `0x10006008` | read/write | RAM byte address: destination for reads, source for writes |
+| `0x1000600c` | read/write | number of sectors to transfer |
+| `0x10006010` | read/write | command: 1 DMA read, 2 PIO read, 3 DMA write |
 | `0x10006014` | read | status: bit 0 present, bit 1 busy, bit 2 error, bit 3 PIO data ready |
 | `0x10006018` | read | sector size: 512 bytes |
 | `0x1000601c` | read | mounted sector count, low 32 bits |
@@ -755,6 +773,10 @@ end and is substantially easier to implement from simple logic, at the cost of
 many CPU instructions per sector. Statistics split DMA and PIO command counts
 so identical guests can be compared directly.
 
+Command 3 copies one byte per virtual cycle from guest RAM into the mounted
+image. It uses the same range checks and completion interrupt as DMA read. The
+host file changes only when the emulator was started with `--disk-writeback`.
+
 Polling remains supported. Alternatively, the guest clears a stale pending
 bit, enables bit 0 at `0x10006028`, enables `MEIE` and global `MIE`, starts the
 read and executes `WFI`. Completion latches bit 0 at `0x1000602c` and directly
@@ -771,8 +793,7 @@ CPU; it therefore uses polling for the data-ready handshake.
 `guest/block_storage.c` wraps both MMIO transfer modes behind the same
 sector-read function. Defining `BLOCK_STORAGE_USE_PIO` selects PIO at compile
 time; otherwise it uses DMA. `guest/fat32.c` builds a filesystem layer on top
-without knowing which transport was selected. The current read-only FAT32
-subset:
+without knowing which transport was selected. The current FAT32 subset:
 
 - mounts a FAT32 volume stored directly in the image, without an MBR partition
   table;
@@ -785,11 +806,17 @@ subset:
   `ListFiles` interface;
 - follows FAT cluster chains and reads arbitrary byte ranges, including ranges
   that cross sectors and clusters;
-- exposes eight read-only file descriptors through the Newlib calls used by
-  `fopen`, `fread`, `fseek`, `ftell` and `fclose`;
+- creates and truncates 8.3 files inside existing directories, allocates and
+  links clusters in both FAT copies, and updates directory sizes;
+- replaces an existing 8.3 file from a completed temporary file in the same
+  directory, allowing save games to preserve the previous version until the
+  new payload is complete;
+- exposes eight read/write file descriptors through the Newlib calls used by
+  `fopen`, `fread`, `fwrite`, `fseek`, `ftell` and `fclose`;
 - rejects malformed chains and too-small destination buffers.
 
-MBR/GPT partition tables and writes are intentionally not implemented yet.
+MBR/GPT partition tables, directory creation and creation of new VFAT long
+names are not implemented yet. Writable filenames therefore use 8.3 aliases.
 Decoded UTF-8 names are currently limited to 255 bytes. The deterministic test
 image contains `DATA/TEST.AGG`, `DATA/HEROES2.AGG` and the VFAT-named
 `DATA/Heroes II Data.agg`; it is generated during the build and lives only in

@@ -372,6 +372,18 @@ if(RISCV_GUEST_COMPILER)
             VERBATIM
         )
         add_custom_target(riscv32-fheroes2-data-image DEPENDS ${RISCV32_FHEROES2_DATA_IMAGE})
+
+        set(RISCV32_FHEROES2_USER_DATA_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2-user-data.img)
+        add_custom_command(
+            OUTPUT ${RISCV32_FHEROES2_USER_DATA_IMAGE}
+            COMMAND ${CMAKE_COMMAND}
+                -DSOURCE_IMAGE=${RISCV32_FHEROES2_DATA_IMAGE}
+                -DUSER_IMAGE=${RISCV32_FHEROES2_USER_DATA_IMAGE}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/initialize_user_disk.cmake
+            DEPENDS ${RISCV32_FHEROES2_DATA_IMAGE} cmake/initialize_user_disk.cmake
+            VERBATIM
+        )
+        add_custom_target(riscv32-fheroes2-user-data-image DEPENDS ${RISCV32_FHEROES2_USER_DATA_IMAGE})
         message(STATUS "HEROES2.AGG menu test data: ${RISCV32_HEROES2_AGG}")
     else()
         message(STATUS
@@ -401,7 +413,7 @@ if(RISCV_GUEST_COMPILER)
                 ${CMAKE_CURRENT_SOURCE_DIR}/guest/sdl_stub
             OPTIONS ${FHEROES2_IMAGE_BENCHMARK_OPTIONS} -frtti -DRV32_ENABLE_FILESYSTEM=1 -DFHEROES2_PLATFORM_RV32=1
             LIBRARIES ${FHEROES2_IMAGE_BENCHMARK_LIBRARIES})
-        add_dependencies(riscv32-fheroes2 riscv32-fheroes2-data-image)
+        add_dependencies(riscv32-fheroes2 riscv32-fheroes2-user-data-image)
 
         riscv32_add_guest(riscv32-fheroes2-world-load-test fheroes2-world-load-test rv32i_zicsr
             HOSTED_CXX INCREMENTAL
@@ -435,6 +447,25 @@ if(RISCV_GUEST_COMPILER)
         SOURCES guest/fat32_demo.c guest/fat32.c guest/block_storage.c
         OPTIONS -DBLOCK_STORAGE_USE_PIO=1)
     add_dependencies(riscv32-fat32-pio-demo riscv32-fat32-test-image)
+
+    if(DEFINED FHEROES2_IMAGE_BENCHMARK_OPTIONS)
+        riscv32_add_guest(riscv32-fat32-write-demo fat32-write-demo rv32i
+            HOSTED_CXX
+            COMPILER ${RISCV_GUEST_CXX_COMPILER}
+            LINKER_SCRIPT guest/ram_linker.ld
+            SOURCES
+                guest/fat32_write_demo.cpp
+                guest/cpp_runtime.cpp
+                guest/heap.cpp
+                guest/newlib_stubs.cpp
+                guest/filesystem.c
+                guest/fat32.c
+                guest/block_storage.c
+            INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/guest
+            OPTIONS ${FHEROES2_IMAGE_BENCHMARK_OPTIONS} -DRV32_ENABLE_FILESYSTEM=1
+            LIBRARIES ${FHEROES2_IMAGE_BENCHMARK_LIBRARIES})
+        add_dependencies(riscv32-fat32-write-demo riscv32-fat32-test-image)
+    endif()
 
     if(DEFINED FHEROES2_ENGINE_DIR)
         riscv32_add_guest(riscv32-fheroes2-agg-file-test fheroes2-agg-file-test rv32i
@@ -787,9 +818,23 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
                 --framebuffer-dump ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2-rendered-siege.ppm
         )
         set_tests_properties(riscv32-fheroes2-world-load-test PROPERTIES
-            PASS_REGULAR_EXPRESSION "fheroes2 original neutral battle OK.*fheroes2 turn rollover OK.*fheroes2 rendered field battle OK.*fheroes2 rendered siege battle OK"
+            PASS_REGULAR_EXPRESSION "fheroes2 original neutral battle OK.*fheroes2 turn rollover OK.*fheroes2 rendered field battle OK.*fheroes2 rendered siege battle OK.*fheroes2 RV32 save and reload OK"
             TIMEOUT 240
         )
+    endif()
+
+    if(TARGET riscv32-fat32-write-demo)
+        add_dependencies(riscv32-tests riscv32-fat32-write-demo)
+        add_test(
+            NAME riscv32-fat32-write-demo
+            COMMAND ${CMAKE_COMMAND}
+                -DEMULATOR=$<TARGET_FILE:riscv32-emulator>
+                -DELF=${CMAKE_CURRENT_BINARY_DIR}/guest/fat32-write-demo.elf
+                -DSOURCE_IMAGE=${RISCV32_FAT32_TEST_IMAGE}
+                -DWORK_IMAGE=${CMAKE_CURRENT_BINARY_DIR}/guest/fat32-write-ctest.img
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/run_fat32_write_test.cmake
+        )
+        set_tests_properties(riscv32-fat32-write-demo PROPERTIES TIMEOUT 30)
     endif()
 
     if(TARGET riscv32-fheroes2-menu-assets-test)
