@@ -1,0 +1,16 @@
+# Cycle, event, then decimal USB HID usage or x y buttons.
+50000000 key 17         # N: New Game
+100000000 key 22        # S: Standard
+200000000 key 40        # Enter: select the highlighted map
+275000000 key 40        # Enter: accept scenario settings
+500000000 key 40        # Dismiss scenario announcements
+650000000 key 40
+800000000 key 40
+950000000 key 40
+1150000000 key 22       # S: Save
+1250000000 mouse 177 158 1
+1251000000 mouse 177 158 0 # Slot 1
+2600000000 key 40       # Dismiss the save result
+2700000000 key 59       # F2: Quick Save
+4200000000 key 41       # Escape: back to main menu
+4300000000 key 20       # Q: Quit

@@ -349,11 +349,23 @@ if(RISCV_GUEST_COMPILER)
     endif()
     set(RISCV32_HEROES2_AGG "${RISCV32_HEROES2_AGG_DEFAULT}" CACHE FILEPATH
         "Path to the user's original HEROES2.AGG for RV32 menu tests")
+    set(RISCV32_HEROES2X_AGG "" CACHE FILEPATH "Optional HEROES2X.AGG for Price of Loyalty scenarios")
     set(RISCV32_FHEROES2_DATA_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2-data.img)
     if(EXISTS "${RISCV32_HEROES2_AGG}")
         file(GLOB RISCV32_HEROES2_MENU_MAPS CONFIGURE_DEPENDS
             "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/*.MP2"
             "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/*.mp2")
+        set(RISCV32_HEROES2_EXPANSION_ARGUMENTS)
+        if(RISCV32_HEROES2X_AGG)
+            if(NOT EXISTS "${RISCV32_HEROES2X_AGG}")
+                message(FATAL_ERROR "HEROES2X.AGG not found at ${RISCV32_HEROES2X_AGG}")
+            endif()
+            list(APPEND RISCV32_HEROES2_EXPANSION_ARGUMENTS --heroes2x-agg "${RISCV32_HEROES2X_AGG}")
+            file(GLOB RISCV32_HEROES2_EXPANSION_MAPS CONFIGURE_DEPENDS
+                "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/*.MX2"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/*.mx2")
+            list(APPEND RISCV32_HEROES2_MENU_MAPS ${RISCV32_HEROES2_EXPANSION_MAPS})
+        endif()
         list(REMOVE_DUPLICATES RISCV32_HEROES2_MENU_MAPS)
         list(SORT RISCV32_HEROES2_MENU_MAPS)
         set(RISCV32_HEROES2_MENU_MAP_ARGUMENTS)
@@ -366,9 +378,11 @@ if(RISCV_GUEST_COMPILER)
             COMMAND $<TARGET_FILE:riscv32-fat32-image-builder>
                 ${RISCV32_FHEROES2_DATA_IMAGE}
                 --heroes2-agg ${RISCV32_HEROES2_AGG}
+                ${RISCV32_HEROES2_EXPANSION_ARGUMENTS}
                 ${RISCV32_HEROES2_MENU_MAP_ARGUMENTS}
             DEPENDS riscv32-fat32-image-builder tools/create_fat32_test_image.cpp ${RISCV32_HEROES2_AGG}
                 ${RISCV32_HEROES2_MENU_MAPS}
+                ${RISCV32_HEROES2X_AGG}
             VERBATIM
         )
         add_custom_target(riscv32-fheroes2-data-image DEPENDS ${RISCV32_FHEROES2_DATA_IMAGE})
@@ -394,6 +408,16 @@ if(RISCV_GUEST_COMPILER)
     set(FHEROES2_RV32_PORT_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/cmake/rv32_port.cmake")
     if(TARGET riscv32-fheroes2-data-image AND EXISTS "${FHEROES2_RV32_PORT_MANIFEST}")
         include("${FHEROES2_RV32_PORT_MANIFEST}")
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        set(FHEROES2_EMBEDDED_IMAGES "${CMAKE_CURRENT_BINARY_DIR}/guest/rv32_h2d_images.cpp")
+        set(FHEROES2_H2D_ARCHIVE "${FHEROES2_RV32_ROOT}/files/data/resurrection.h2d")
+        add_custom_command(
+            OUTPUT "${FHEROES2_EMBEDDED_IMAGES}"
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_rv32_h2d.py"
+                "${FHEROES2_H2D_ARCHIVE}" "${FHEROES2_EMBEDDED_IMAGES}"
+            DEPENDS tools/embed_rv32_h2d.py "${FHEROES2_H2D_ARCHIVE}"
+            VERBATIM
+        )
         riscv32_add_guest(riscv32-fheroes2 fheroes2 rv32i_zicsr
             HOSTED_CXX INCREMENTAL
             COMPILER ${RISCV_GUEST_CXX_COMPILER}
@@ -406,6 +430,8 @@ if(RISCV_GUEST_COMPILER)
                 guest/filesystem.c
                 guest/fat32.c
                 guest/block_storage.c
+                "${FHEROES2_RV32_SOURCE_ROOT}/platform/rv32/h2d.cpp"
+                "${FHEROES2_EMBEDDED_IMAGES}"
             INCLUDE_DIRECTORIES
                 ${FHEROES2_RV32_PORT_INCLUDE_DIRECTORIES}
                 ${RISCV32_GUEST_TOOLCHAIN_ROOT}/include
@@ -427,6 +453,8 @@ if(RISCV_GUEST_COMPILER)
                 guest/filesystem.c
                 guest/fat32.c
                 guest/block_storage.c
+                "${FHEROES2_RV32_SOURCE_ROOT}/platform/rv32/h2d.cpp"
+                "${FHEROES2_EMBEDDED_IMAGES}"
             INCLUDE_DIRECTORIES
                 ${FHEROES2_RV32_PORT_INCLUDE_DIRECTORIES}
                 ${RISCV32_GUEST_TOOLCHAIN_ROOT}/include
@@ -802,6 +830,47 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
             PASS_REGULAR_EXPRESSION "fheroes2 RV32 original main menu ready"
             TIMEOUT 30
         )
+        add_test(
+            NAME riscv32-fheroes2-battle-only-replay
+            COMMAND riscv32-emulator
+                ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2.elf
+                --disk ${RISCV32_FHEROES2_DATA_IMAGE}
+                --mhz 50 --turbo --max-instructions 1600000000
+                --input-replay ${CMAKE_CURRENT_SOURCE_DIR}/tests/fheroes2-battle-only.replay
+        )
+        set_tests_properties(riscv32-fheroes2-battle-only-replay PROPERTIES
+            PASS_REGULAR_EXPRESSION "fheroes2 RV32 Battle Only completed.*Menu flow closed"
+            TIMEOUT 160
+        )
+        add_test(
+            NAME riscv32-fheroes2-menu-extras-replay
+            COMMAND riscv32-emulator
+                ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2.elf
+                --disk ${RISCV32_FHEROES2_DATA_IMAGE}
+                --mhz 50 --turbo --max-instructions 1100000000
+                --input-replay ${CMAKE_CURRENT_SOURCE_DIR}/tests/fheroes2-menu-extras.replay
+        )
+        set_tests_properties(riscv32-fheroes2-menu-extras-replay PROPERTIES
+            PASS_REGULAR_EXPRESSION "fheroes2 RV32 Credits closed.*fheroes2 RV32 High Scores closed.*Menu flow closed"
+            TIMEOUT 160
+        )
+        set(FHEROES2_REPLAY_MAP "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/PANDAMON.MP2")
+        if(EXISTS "${FHEROES2_REPLAY_MAP}")
+            add_test(
+                NAME riscv32-fheroes2-save-replay
+                COMMAND ${CMAKE_COMMAND}
+                    -DIMAGE_BUILDER=$<TARGET_FILE:riscv32-fat32-image-builder>
+                    -DEMULATOR=$<TARGET_FILE:riscv32-emulator>
+                    -DGUEST=${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2.elf
+                    -DWORK_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/guest
+                    -DHEROES2_AGG=${RISCV32_HEROES2_AGG}
+                    -DMAP=${FHEROES2_REPLAY_MAP}
+                    -DSAVE_REPLAY=${CMAKE_CURRENT_SOURCE_DIR}/tests/fheroes2-save.replay
+                    -DLOAD_REPLAY=${CMAKE_CURRENT_SOURCE_DIR}/tests/fheroes2-reload.replay
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/run_fheroes2_save_replay.cmake
+            )
+            set_tests_properties(riscv32-fheroes2-save-replay PROPERTIES TIMEOUT 300)
+        endif()
     endif()
 
     if(TARGET riscv32-fheroes2-world-load-test)
@@ -813,13 +882,14 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
                 --disk ${RISCV32_FHEROES2_DATA_IMAGE}
                 --mhz 50
                 --turbo
-                --max-instructions 2000000000
+                --max-instructions 4000000000
                 --stats
                 --framebuffer-dump ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2-rendered-siege.ppm
         )
         set_tests_properties(riscv32-fheroes2-world-load-test PROPERTIES
-            PASS_REGULAR_EXPRESSION "fheroes2 original neutral battle OK.*fheroes2 turn rollover OK.*fheroes2 rendered field battle OK.*fheroes2 rendered siege battle OK.*fheroes2 RV32 save and reload OK"
-            TIMEOUT 240
+            PASS_REGULAR_EXPRESSION "fheroes2 original neutral battle OK.*fheroes2 turn rollover OK.*fheroes2 rendered field battle OK.*fheroes2 rendered siege battle OK.*fheroes2 RV32 save and reload OK.*fheroes2 weekly growth and monthly rollover OK"
+            FAIL_REGULAR_EXPRESSION "fheroes2 RV32 bootstrap failed"
+            TIMEOUT 300
         )
     endif()
 

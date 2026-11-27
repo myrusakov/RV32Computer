@@ -13,6 +13,7 @@
 #include <iterator>
 #include <limits>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <utility>
@@ -82,6 +83,7 @@ struct Options
     std::string statsJsonPath;
     std::string framebufferDumpPath;
     std::string diskImagePath;
+    std::string inputReplayPath;
     bool diskWriteback = false;
 };
 
@@ -90,12 +92,17 @@ void printUsage(const char* executable)
     std::cerr << "Usage: " << executable
               << " <program.elf> [--mhz N|unlimited] [--ram-mib N] [--max-instructions N] [--enable-m] [--stats]"
                  " [--max-frames N] [--stats-json FILE] [--framebuffer-dump FILE] [--disk FILE]"
-                 " [--disk-writeback] [--window]"
+                 " [--disk-writeback] [--window] [--input-replay FILE]"
                  " [--turbo] [--profile] [--profile-top N]\n";
 }
 
 bool parseUnsigned(const std::string& text, uint64_t& value)
 {
+    if (text.empty() || text.find_first_not_of("0123456789") != std::string::npos)
+    {
+        return false;
+    }
+
     try
     {
         std::size_t consumed = 0;
@@ -133,6 +140,14 @@ bool parseOptions(const int argc, char** argv, Options& options)
         else if (argument == "--window")
         {
             options.showWindow = true;
+        }
+        else if (argument == "--input-replay" && i + 1 < argc)
+        {
+            options.inputReplayPath = argv[++i];
+            if (options.inputReplayPath.empty())
+            {
+                return false;
+            }
         }
         else if (argument == "--profile")
         {
@@ -224,6 +239,86 @@ bool parseOptions(const int argc, char** argv, Options& options)
         }
     }
     return !options.diskWriteback || !options.diskImagePath.empty();
+}
+
+struct ReplayEvent
+{
+    uint64_t cycle = 0;
+    std::optional<uint16_t> key;
+    uint32_t x = 0;
+    uint32_t y = 0;
+    uint32_t buttons = 0;
+
+    void deliver(riscv32::Machine& machine) const
+    {
+        if (key.has_value())
+        {
+            machine.pushKeyEvent(*key, true);
+            machine.pushKeyEvent(*key, false);
+        }
+        else
+        {
+            machine.setMouseState(x, y, buttons);
+        }
+    }
+};
+
+bool readInputReplay(const std::string& path, std::vector<ReplayEvent>& events)
+{
+    std::ifstream input(path);
+    if (!input)
+    {
+        std::cerr << "Cannot open input replay: " << path << '\n';
+        return false;
+    }
+
+    std::size_t lineNumber = 0;
+    for (std::string line; std::getline(input, line);)
+    {
+        ++lineNumber;
+        std::istringstream fields(line.substr(0, line.find('#')));
+        std::string cycle;
+        if (!(fields >> cycle))
+        {
+            continue;
+        }
+
+        ReplayEvent event;
+        std::string kind;
+        std::string first;
+        uint64_t value = 0;
+        bool valid = parseUnsigned(cycle, event.cycle) && (events.empty() || event.cycle > events.back().cycle) &&
+                     (fields >> kind >> first) && parseUnsigned(first, value);
+        if (valid && kind == "key" && value > 0 && value <= 255)
+        {
+            event.key = static_cast<uint16_t>(value);
+        }
+        else if (valid && kind == "mouse")
+        {
+            std::string y;
+            std::string buttons;
+            uint64_t yValue = 0;
+            uint64_t buttonsValue = 0;
+            valid = value < riscv32::FRAMEBUFFER_WIDTH && (fields >> y >> buttons) && parseUnsigned(y, yValue) &&
+                    yValue < riscv32::FRAMEBUFFER_HEIGHT && parseUnsigned(buttons, buttonsValue) && buttonsValue <= 31U;
+            event.x = static_cast<uint32_t>(value);
+            event.y = static_cast<uint32_t>(yValue);
+            event.buttons = static_cast<uint32_t>(buttonsValue);
+        }
+        else
+        {
+            valid = false;
+        }
+
+        std::string extra;
+        if (!valid || (fields >> extra))
+        {
+            std::cerr << "Invalid input replay event at " << path << ':' << lineNumber << '\n';
+            return false;
+        }
+        events.push_back(event);
+    }
+    return !input.bad();
 }
 
 bool readDiskImage(const std::string& path, std::vector<uint8_t>& image, std::string& error)
@@ -882,6 +977,12 @@ int main(const int argc, char** argv)
         return 1;
     }
 
+    std::vector<ReplayEvent> replayEvents;
+    if (!options.inputReplayPath.empty() && !readInputReplay(options.inputReplayPath, replayEvents))
+    {
+        return 1;
+    }
+
     riscv32::Machine machine(options.ramSize, options.enableM, options.clockHz);
     machine.setUartOutput(
         [](const uint8_t byte)
@@ -942,9 +1043,16 @@ int main(const int argc, char** argv)
     uint64_t displayedFrames = machine.statistics().framesPresented;
     uint64_t lastWindowUpdateCycle = machine.statistics().cycles;
     uint64_t lastPacingCycle = machine.statistics().cycles;
+    std::size_t nextReplayEvent = 0;
     while (!stoppedByWindow && executed < options.maxInstructions &&
            machine.statistics().framesPresented < options.maxFrames)
     {
+        while (nextReplayEvent < replayEvents.size() &&
+               replayEvents[nextReplayEvent].cycle <= machine.statistics().cycles)
+        {
+            replayEvents[nextReplayEvent++].deliver(machine);
+        }
+
         const uint64_t instructionsBeforeStep = machine.statistics().instructions;
         const bool keepRunning = machine.step();
         if (functionProfiler.has_value() && machine.statistics().instructions != instructionsBeforeStep)

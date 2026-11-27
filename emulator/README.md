@@ -115,26 +115,32 @@ idle cycles instead of fabricated guest instructions. The run
 configuration opens the framebuffer window; the default N/L/H/C/Q and Escape
 keys are available alongside mouse input.
 
+The fheroes2 target uses Python 3 at build time to embed the project's H2D
+images in the guest ELF. Heroes II AGG archives are still loaded from the
+disk image.
+
 The `fheroes2 RV32` Rider configuration follows the Debug or Release CMake
 profile selected in Rider and includes `--disk-writeback`. It mounts
 `guest/fheroes2-user-data.img` from that profile's build directory, a persistent
 copy initialized from the generated base image. Rebuilding maps, AGG import
 tools or the guest can regenerate `fheroes2-data.img`, but never overwrites this
-user image. Settings are stored as `/fheroes2.cfg`, and the fixed RV32 save slot is
-`/files/save/RV32SAVE.sav`. The Save button writes that slot; Quick Save uses
-`QUICKSAV.sav`; the adventure-map Load button and main-menu Load Game read the
-fixed slot. RV32 saves are serialized before touching the previous slot, then
+user image. Settings are stored as `/fheroes2.cfg`. The Save button or S opens
+four numbered slots. F2 writes `QUICKSAV.sav`. Load Game in either menu lists
+those slots, the quick save and the previous single-slot `RV32SAVE.sav` if
+present. RV32 saves are serialized before touching the previous slot, then
 written to `RV32TMP.sav` and installed with one FAT directory-entry replacement;
 the window displays `Saving...` during this synchronous operation. Debug and
 Release have separate build directories and therefore separate persistent disk
-images. Delete a profile's `fheroes2-user-data.img` explicitly if a fresh image
-is desired.
+images. To start from a fresh image, move a profile's `fheroes2-user-data.img`
+out of the build directory before rebuilding. The moved image keeps its saves.
 
 Audio, first-run dialogs and the editor are temporarily omitted from the RV32
 menu build until their platform dependencies are ported. New Game opens the original game-type dialog; Cancel returns to the
 main menu, while Standard Game opens the original scenario list. The data image
 contains every `.MP2` map found in `fheroes2/maps`; its FAT32 directory grows to
-as many clusters as the map list requires. Selecting a map opens the original
+as many clusters as the map list requires. Setting the CMake option
+`RISCV32_HEROES2X_AGG` to an original expansion archive adds the archive and
+the `.MX2` maps to newly generated images. Selecting a map opens the original
 scenario setup screen, where difficulty, human color, class and handicap can be
 changed. Select reopens the original map list, Cancel returns to the main menu,
 and Okay passes the selected map and player settings to the original
@@ -385,6 +391,13 @@ cmake --build build --target riscv32-input-demo
 build/riscv32-emulator.exe build/guest/input-demo.elf --mhz 10 --stats --window
 ```
 
+Use `--input-replay FILE` to test keyboard and mouse input headlessly. Each
+non-empty line contains a virtual cycle number followed by `key HID_USAGE`
+or `mouse X Y BUTTON_MASK`. Numbers are decimal and cycles must increase.
+A key event queues both press and release. A mouse click uses two lines,
+one for the press and one for the release. Use a fixed `--mhz` with
+`--turbo` to retain guest timer behavior without real-time pacing.
+
 The timer-interrupt demo programs a periodic comparison value, enables the
 machine timer interrupt and sleeps with `WFI` between five ticks:
 
@@ -455,7 +468,7 @@ validates the complete AGG directory, filename hashes and data ranges, and then
 requires the resources used by the main menu, New Game dialog and Standard Game
 scenario setup screen. This includes the original backgrounds, buttons, cursor,
 normal and small fonts, and `KB.PAL`. The archive is copied to
-`DATA/HEROES2.AGG` in a generated 64 MiB FAT32 image; the source archive and the
+`DATA/HEROES2.AGG` in a generated 96 MiB FAT32 image; the source archive and the
 generated image are not added to Git. The same image also contains a small set
 of original `.MP2` maps under `MAPS/` for exercising scenario discovery and
 selection on RV32.

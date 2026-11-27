@@ -1,0 +1,8 @@
+50000000 key 17        # N: New Game
+120000000 key 5        # B: Battle Only
+260000000 key 40       # Enter: start the battle
+550000000 key 44       # Space: skip the first unit's turn
+850000000 key 20       # Q: resolve the rest of the battle
+1020000000 key 40      # Confirm quick combat
+1500000000 key 40      # Dismiss the battle result
+1850000000 key 20      # Q: Quit from main menu

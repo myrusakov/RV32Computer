@@ -13,10 +13,10 @@
 namespace
 {
 constexpr std::size_t SECTOR_SIZE = 512U;
-constexpr uint32_t TOTAL_SECTORS = 131072U;
+constexpr uint32_t TOTAL_SECTORS = 196608U;
 constexpr uint16_t RESERVED_SECTORS = 32U;
 constexpr uint8_t FAT_COUNT = 2U;
-constexpr uint32_t FAT_SECTORS = 1009U;
+constexpr uint32_t FAT_SECTORS = (TOTAL_SECTORS * sizeof(uint32_t) + SECTOR_SIZE - 1U) / SECTOR_SIZE;
 constexpr uint32_t DATA_FIRST_SECTOR = RESERVED_SECTORS + FAT_COUNT * FAT_SECTORS;
 constexpr uint32_t ROOT_CLUSTER = 2U;
 constexpr uint32_t DATA_DIRECTORY_CLUSTER = 3U;
@@ -321,12 +321,13 @@ bool makeFatShortName(const std::string& path, const std::vector<ImportedMap>& e
     return false;
 }
 
-bool validateImportedAgg(const std::vector<uint8_t>& archive)
+bool validateImportedAgg(const std::vector<uint8_t>& archive, const bool isBaseArchive)
 {
     constexpr std::size_t recordSize = 12U;
+    const char* const archiveName = isBaseArchive ? "HEROES2.AGG" : "HEROES2X.AGG";
     if (archive.size() < 2U)
     {
-        std::cerr << "HEROES2.AGG is too small\n";
+        std::cerr << archiveName << " is too small\n";
         return false;
     }
 
@@ -336,7 +337,7 @@ bool validateImportedAgg(const std::vector<uint8_t>& archive)
     if (count == 0U || recordsSize > archive.size() - 2U || namesSize >= archive.size() ||
         recordsSize + namesSize >= archive.size() - 2U)
     {
-        std::cerr << "HEROES2.AGG has an invalid directory size\n";
+        std::cerr << archiveName << " has an invalid directory size\n";
         return false;
     }
 
@@ -352,7 +353,7 @@ bool validateImportedAgg(const std::vector<uint8_t>& archive)
         }
         if (nameLength == AGG_FILENAME_SIZE)
         {
-            std::cerr << "HEROES2.AGG contains a filename without a terminator\n";
+            std::cerr << archiveName << " contains a filename without a terminator\n";
             return false;
         }
 
@@ -360,7 +361,7 @@ bool validateImportedAgg(const std::vector<uint8_t>& archive)
         const std::size_t recordOffset = 2U + i * recordSize;
         if (readLe32(archive, recordOffset) != calculateAggFilenameHash(name))
         {
-            std::cerr << "HEROES2.AGG filename hash check failed for " << name << '\n';
+            std::cerr << archiveName << " filename hash check failed for " << name << '\n';
             return false;
         }
 
@@ -368,7 +369,7 @@ bool validateImportedAgg(const std::vector<uint8_t>& archive)
         const uint32_t dataSize = readLe32(archive, recordOffset + 8U);
         if (static_cast<uint64_t>(dataOffset) + dataSize > namesOffset)
         {
-            std::cerr << "HEROES2.AGG contains an invalid data range for " << name << '\n';
+            std::cerr << archiveName << " contains an invalid data range for " << name << '\n';
             return false;
         }
 
@@ -384,7 +385,7 @@ bool validateImportedAgg(const std::vector<uint8_t>& archive)
     bool valid = true;
     for (std::size_t i = 0U; i < REQUIRED_MENU_RESOURCES.size(); ++i)
     {
-        if (!found[i])
+        if (isBaseArchive && !found[i])
         {
             std::cerr << "HEROES2.AGG is missing required menu resource " << REQUIRED_MENU_RESOURCES[i] << '\n';
             valid = false;
@@ -451,10 +452,10 @@ void createFileSystemInformation(std::vector<uint8_t>& image, const uint32_t add
     }
 }
 
-void createAllocationTables(std::vector<uint8_t>& image, const uint32_t heroes2ClusterCount,
-                            const uint32_t mapsDirectoryCluster, const uint32_t mapsDirectoryClusterCount,
-                            const std::vector<ImportedMap>& maps, const uint32_t filesDirectoryCluster,
-                            const uint32_t saveDirectoryCluster)
+void createAllocationTables(std::vector<uint8_t>& image, const uint32_t resourceClusterCount,
+                            const uint32_t baseArchiveClusterCount, const uint32_t mapsDirectoryCluster,
+                            const uint32_t mapsDirectoryClusterCount, const std::vector<ImportedMap>& maps,
+                            const uint32_t filesDirectoryCluster, const uint32_t saveDirectoryCluster)
 {
     for (uint32_t fatIndex = 0U; fatIndex < FAT_COUNT; ++fatIndex)
     {
@@ -468,10 +469,11 @@ void createAllocationTables(std::vector<uint8_t>& image, const uint32_t heroes2C
         writeFatEntry(image, fatIndex, TEXT_FILE_FIRST_CLUSTER + 2U, 0x0fffffffU);
         writeFatEntry(image, fatIndex, LONG_NAME_AGG_FILE_CLUSTER, 0x0fffffffU);
         writeFatEntry(image, fatIndex, DATA_DIRECTORY_SECOND_CLUSTER, 0x0fffffffU);
-        for (uint32_t i = 0U; i < heroes2ClusterCount; ++i)
+        for (uint32_t i = 0U; i < resourceClusterCount; ++i)
         {
             const uint32_t cluster = HEROES2_AGG_FILE_CLUSTER + i;
-            writeFatEntry(image, fatIndex, cluster, i + 1U < heroes2ClusterCount ? cluster + 1U : 0x0fffffffU);
+            const bool lastArchiveCluster = i + 1U == baseArchiveClusterCount || i + 1U == resourceClusterCount;
+            writeFatEntry(image, fatIndex, cluster, lastArchiveCluster ? 0x0fffffffU : cluster + 1U);
         }
         if (!maps.empty())
         {
@@ -542,7 +544,8 @@ void createMapsDirectory(std::vector<uint8_t>& image, const uint32_t mapsDirecto
     }
 }
 
-void createDataDirectory(std::vector<uint8_t>& image, const uint32_t syntheticAggSize, const uint32_t heroes2AggSize)
+void createDataDirectory(std::vector<uint8_t>& image, const uint32_t syntheticAggSize, const uint32_t heroes2AggSize,
+                         const uint32_t heroes2xAggCluster, const uint32_t heroes2xAggSize)
 {
     const std::size_t directoryOffset = clusterOffset(DATA_DIRECTORY_CLUSTER);
     writeDirectoryEntry(image, directoryOffset, ".          ", 0x10U, DATA_DIRECTORY_CLUSTER, 0U);
@@ -560,6 +563,11 @@ void createDataDirectory(std::vector<uint8_t>& image, const uint32_t syntheticAg
                         syntheticAggSize);
     writeDirectoryEntry(image, secondDirectoryOffset + 32U, "HEROES2 AGG", 0x20U, HEROES2_AGG_FILE_CLUSTER,
                         heroes2AggSize);
+    if (heroes2xAggSize != 0U)
+    {
+        writeDirectoryEntry(image, secondDirectoryOffset + 64U, "HEROES2XAGG", 0x20U, heroes2xAggCluster,
+                            heroes2xAggSize);
+    }
 }
 
 void createTextFile(std::vector<uint8_t>& image)
@@ -577,11 +585,12 @@ int main(const int argc, char** const argv)
     if (argc < 2)
     {
         std::cerr << "Usage: riscv32-fat32-image-builder <output.img> [--heroes2-agg <HEROES2.AGG>]"
-                     " [--map <FILE.MP2>]...\n";
+                     " [--heroes2x-agg <HEROES2X.AGG>] [--map <FILE.MP2|FILE.MX2>]...\n";
         return 1;
     }
 
     std::string heroes2AggPath;
+    std::string heroes2xAggPath;
     std::vector<ImportedMap> maps;
     for (int index = 2; index < argc; index += 2)
     {
@@ -595,6 +604,10 @@ int main(const int argc, char** const argv)
         if (option == "--heroes2-agg" && heroes2AggPath.empty())
         {
             heroes2AggPath = argv[index + 1];
+        }
+        else if (option == "--heroes2x-agg" && heroes2xAggPath.empty())
+        {
+            heroes2xAggPath = argv[index + 1];
         }
         else if (option == "--map")
         {
@@ -617,17 +630,26 @@ int main(const int argc, char** const argv)
     std::vector<uint8_t> heroes2Agg = syntheticAgg;
     if (!heroes2AggPath.empty())
     {
-        if (!readFile(heroes2AggPath, heroes2Agg) || !validateImportedAgg(heroes2Agg))
+        if (!readFile(heroes2AggPath, heroes2Agg) || !validateImportedAgg(heroes2Agg, true))
         {
             return 1;
         }
     }
 
     const uint32_t heroes2ClusterCount = clusterCountForSize(heroes2Agg.size());
-    const uint32_t mapsDirectoryCluster = maps.empty() ? 0U : HEROES2_AGG_FILE_CLUSTER + heroes2ClusterCount;
+    std::vector<uint8_t> heroes2xAgg;
+    if (!heroes2xAggPath.empty() &&
+        (!readFile(heroes2xAggPath, heroes2xAgg) || !validateImportedAgg(heroes2xAgg, false)))
+    {
+        std::cerr << "Cannot import expansion archive: " << heroes2xAggPath << '\n';
+        return 1;
+    }
+    const uint32_t expansionCluster = HEROES2_AGG_FILE_CLUSTER + heroes2ClusterCount;
+    const uint32_t resourceClusterCount = heroes2ClusterCount + clusterCountForSize(heroes2xAgg.size());
+    const uint32_t firstClusterAfterResources = HEROES2_AGG_FILE_CLUSTER + resourceClusterCount;
+    const uint32_t mapsDirectoryCluster = maps.empty() ? 0U : firstClusterAfterResources;
     const uint32_t mapsDirectoryClusterCount = maps.empty() ? 0U : clusterCountForSize((maps.size() + 2U) * 32U);
-    uint32_t nextFreeCluster = maps.empty() ? HEROES2_AGG_FILE_CLUSTER + heroes2ClusterCount
-                                            : mapsDirectoryCluster + mapsDirectoryClusterCount;
+    uint32_t nextFreeCluster = firstClusterAfterResources + mapsDirectoryClusterCount;
     for (ImportedMap& map : maps)
     {
         map.firstCluster = nextFreeCluster;
@@ -648,15 +670,20 @@ int main(const int argc, char** const argv)
     std::vector<uint8_t> image(static_cast<std::size_t>(TOTAL_SECTORS) * SECTOR_SIZE, 0U);
     createBootSector(image);
     createFileSystemInformation(image, additionalAllocatedClusterCount, nextFreeCluster);
-    createAllocationTables(image, heroes2ClusterCount, mapsDirectoryCluster, mapsDirectoryClusterCount, maps,
-                           filesDirectoryCluster, saveDirectoryCluster);
+    createAllocationTables(image, resourceClusterCount, heroes2ClusterCount, mapsDirectoryCluster,
+                           mapsDirectoryClusterCount, maps, filesDirectoryCluster, saveDirectoryCluster);
     createRootDirectory(image, mapsDirectoryCluster, filesDirectoryCluster);
-    createDataDirectory(image, static_cast<uint32_t>(syntheticAgg.size()), static_cast<uint32_t>(heroes2Agg.size()));
+    createDataDirectory(image, static_cast<uint32_t>(syntheticAgg.size()), static_cast<uint32_t>(heroes2Agg.size()),
+                        expansionCluster, static_cast<uint32_t>(heroes2xAgg.size()));
     createMapsDirectory(image, mapsDirectoryCluster, maps);
     createSaveDirectories(image, filesDirectoryCluster, saveDirectoryCluster);
     writeBytes(image, clusterOffset(AGG_FILE_CLUSTER), syntheticAgg);
     writeBytes(image, clusterOffset(LONG_NAME_AGG_FILE_CLUSTER), syntheticAgg);
     writeBytes(image, clusterOffset(HEROES2_AGG_FILE_CLUSTER), heroes2Agg);
+    if (!heroes2xAgg.empty())
+    {
+        writeBytes(image, clusterOffset(expansionCluster), heroes2xAgg);
+    }
     createTextFile(image);
 
     std::ofstream output(argv[1], std::ios::binary | std::ios::trunc);
