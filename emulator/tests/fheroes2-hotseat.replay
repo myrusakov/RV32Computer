@@ -1,0 +1,12 @@
+70000000 key 17         # N: New Game
+135000000 key 16        # M: Multi-Player
+210000000 key 11        # H: Hot Seat
+285000000 key 31        # 2: Two local players
+400000000 key 40        # Pick the selected map
+550000000 key 40        # Accept scenario settings
+1100000000 key 40       # Enter the first player's turn
+1250000000 key 40       # Dismiss scenario messages
+1450000000 key 8        # E: End Turn
+1630000000 key 40       # Confirm that the hero could still move
+2000000000 key 40       # Enter the second player's turn
+2500000000 key 41       # Quit

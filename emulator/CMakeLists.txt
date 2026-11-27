@@ -33,6 +33,7 @@ endfunction()
 riscv32_enable_warnings(riscv32-core)
 
 add_executable(riscv32-emulator
+    src/audio_output.cpp
     src/display_window.cpp
     src/main.cpp
 )
@@ -111,7 +112,7 @@ if(RISCV_GUEST_COMPILER)
             endif()
         endforeach()
 
-        set(guest_include_options)
+        set(guest_include_options "-I${CMAKE_CURRENT_SOURCE_DIR}/../firmware")
         foreach(include_directory IN LISTS GUEST_INCLUDE_DIRECTORIES)
             list(APPEND guest_include_options "-I${include_directory}")
         endforeach()
@@ -319,17 +320,21 @@ if(RISCV_GUEST_COMPILER)
     riscv32_add_guest(riscv32-timer-interrupt-demo timer-interrupt-demo rv32i_zicsr
         SOURCES guest/timer_interrupt_demo.c)
     riscv32_add_guest(riscv32-block-storage-demo block-storage-demo rv32i
-        SOURCES guest/block_storage_demo.c guest/block_storage.c)
+        SOURCES guest/block_storage_demo.c ../firmware/block_storage.c)
     riscv32_add_guest(riscv32-block-storage-interrupt-demo block-storage-interrupt-demo rv32i_zicsr
-        SOURCES guest/block_storage_interrupt_demo.c guest/block_storage.c)
+        SOURCES guest/block_storage_interrupt_demo.c ../firmware/block_storage.c)
 
     set(RISCV32_BLOCK_STORAGE_TEST_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/guest/block-storage-test.img)
     file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/guest)
     file(WRITE ${RISCV32_BLOCK_STORAGE_TEST_IMAGE} "RV32 block storage test sector")
 
+    enable_language(C)
     add_executable(riscv32-fat32-image-builder EXCLUDE_FROM_ALL
         tools/create_fat32_test_image.cpp
+        tools/refresh_user_disk.cpp
+        ../firmware/fat32.c
     )
+    target_include_directories(riscv32-fat32-image-builder PRIVATE ../firmware)
     target_compile_features(riscv32-fat32-image-builder PRIVATE cxx_std_17)
     riscv32_enable_warnings(riscv32-fat32-image-builder)
 
@@ -349,12 +354,19 @@ if(RISCV_GUEST_COMPILER)
     endif()
     set(RISCV32_HEROES2_AGG "${RISCV32_HEROES2_AGG_DEFAULT}" CACHE FILEPATH
         "Path to the user's original HEROES2.AGG for RV32 menu tests")
-    set(RISCV32_HEROES2X_AGG "" CACHE FILEPATH "Optional HEROES2X.AGG for Price of Loyalty scenarios")
+    set(expansion_default "")
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/data/HEROES2X.AGG")
+        set(expansion_default "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/data/HEROES2X.AGG")
+    endif()
+    set(RISCV32_HEROES2X_AGG "${expansion_default}" CACHE FILEPATH "Optional HEROES2X.AGG for Price of Loyalty scenarios")
+    option(RISCV32_HEROES2_PCM_MUSIC "Convert local DOS music tracks to PCM for the RV32 guest" ON)
     set(RISCV32_FHEROES2_DATA_IMAGE ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2-data.img)
     if(EXISTS "${RISCV32_HEROES2_AGG}")
         file(GLOB RISCV32_HEROES2_MENU_MAPS CONFIGURE_DEPENDS
             "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/*.MP2"
-            "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/*.mp2")
+            "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/*.mp2"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/*.H2C"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/*.h2c")
         set(RISCV32_HEROES2_EXPANSION_ARGUMENTS)
         if(RISCV32_HEROES2X_AGG)
             if(NOT EXISTS "${RISCV32_HEROES2X_AGG}")
@@ -363,15 +375,49 @@ if(RISCV_GUEST_COMPILER)
             list(APPEND RISCV32_HEROES2_EXPANSION_ARGUMENTS --heroes2x-agg "${RISCV32_HEROES2X_AGG}")
             file(GLOB RISCV32_HEROES2_EXPANSION_MAPS CONFIGURE_DEPENDS
                 "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/*.MX2"
-                "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/*.mx2")
+                "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/*.mx2"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/*.HXC"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/*.hxc")
             list(APPEND RISCV32_HEROES2_MENU_MAPS ${RISCV32_HEROES2_EXPANSION_MAPS})
         endif()
         list(REMOVE_DUPLICATES RISCV32_HEROES2_MENU_MAPS)
         list(SORT RISCV32_HEROES2_MENU_MAPS)
-        set(RISCV32_HEROES2_MENU_MAP_ARGUMENTS)
-        foreach(map_path IN LISTS RISCV32_HEROES2_MENU_MAPS)
-            list(APPEND RISCV32_HEROES2_MENU_MAP_ARGUMENTS --map ${map_path})
-        endforeach()
+        set(map_list "${CMAKE_CURRENT_BINARY_DIR}/fheroes2-maps.txt")
+        list(JOIN RISCV32_HEROES2_MENU_MAPS "\n" map_list_content)
+        file(GENERATE OUTPUT "${map_list}" CONTENT "${map_list_content}\n")
+
+        set(music_tracks)
+        if(RISCV32_HEROES2_PCM_MUSIC)
+            find_program(RISCV32_FFMPEG ffmpeg)
+            if(RISCV32_FFMPEG)
+                file(GLOB dos_music CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/music/homm2_*.ogg")
+                foreach(source_track IN LISTS dos_music)
+                    get_filename_component(track_name "${source_track}" NAME_WE)
+                    if(NOT track_name MATCHES "^homm2_([0-9][0-9])$")
+                        continue()
+                    endif()
+                    string(REGEX REPLACE "^0" "" dos_track_number "${CMAKE_MATCH_1}")
+                    math(EXPR track_number "${dos_track_number} + 1")
+                    if(track_number LESS 10)
+                        set(track_number "0${track_number}")
+                    endif()
+                    set(pcm_dir "${CMAKE_CURRENT_BINARY_DIR}/guest/music")
+                    set(pcm_track "${pcm_dir}/TRACK${track_number}.PCM")
+                    add_custom_command(
+                        OUTPUT "${pcm_track}"
+                        COMMAND ${CMAKE_COMMAND} -E make_directory "${pcm_dir}"
+                        COMMAND "${RISCV32_FFMPEG}" -nostdin -v error -y -i "${source_track}" -vn
+                            -ac 1 -ar 8000 -f u8 "${pcm_track}"
+                        DEPENDS "${source_track}"
+                        VERBATIM
+                    )
+                    list(APPEND music_tracks "${pcm_track}")
+                endforeach()
+            endif()
+        endif()
+        set(music_list "${CMAKE_CURRENT_BINARY_DIR}/fheroes2-music.txt")
+        list(JOIN music_tracks "\n" music_list_content)
+        file(GENERATE OUTPUT "${music_list}" CONTENT "${music_list_content}\n")
         add_custom_command(
             OUTPUT ${RISCV32_FHEROES2_DATA_IMAGE}
             COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/guest
@@ -379,9 +425,11 @@ if(RISCV_GUEST_COMPILER)
                 ${RISCV32_FHEROES2_DATA_IMAGE}
                 --heroes2-agg ${RISCV32_HEROES2_AGG}
                 ${RISCV32_HEROES2_EXPANSION_ARGUMENTS}
-                ${RISCV32_HEROES2_MENU_MAP_ARGUMENTS}
+                --map-list "${map_list}"
+                --music-list "${music_list}"
             DEPENDS riscv32-fat32-image-builder tools/create_fat32_test_image.cpp ${RISCV32_HEROES2_AGG}
-                ${RISCV32_HEROES2_MENU_MAPS}
+                "${map_list}" ${RISCV32_HEROES2_MENU_MAPS}
+                "${music_list}" ${music_tracks}
                 ${RISCV32_HEROES2X_AGG}
             VERBATIM
         )
@@ -393,8 +441,9 @@ if(RISCV_GUEST_COMPILER)
             COMMAND ${CMAKE_COMMAND}
                 -DSOURCE_IMAGE=${RISCV32_FHEROES2_DATA_IMAGE}
                 -DUSER_IMAGE=${RISCV32_FHEROES2_USER_DATA_IMAGE}
+                -DIMAGE_BUILDER=$<TARGET_FILE:riscv32-fat32-image-builder>
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/initialize_user_disk.cmake
-            DEPENDS ${RISCV32_FHEROES2_DATA_IMAGE} cmake/initialize_user_disk.cmake
+            DEPENDS ${RISCV32_FHEROES2_DATA_IMAGE} riscv32-fat32-image-builder cmake/initialize_user_disk.cmake
             VERBATIM
         )
         add_custom_target(riscv32-fheroes2-user-data-image DEPENDS ${RISCV32_FHEROES2_USER_DATA_IMAGE})
@@ -427,9 +476,9 @@ if(RISCV_GUEST_COMPILER)
                 guest/cpp_runtime.cpp
                 guest/heap.cpp
                 guest/newlib_stubs.cpp
-                guest/filesystem.c
-                guest/fat32.c
-                guest/block_storage.c
+                ../firmware/filesystem.c
+                ../firmware/fat32.c
+                ../firmware/block_storage.c
                 "${FHEROES2_RV32_SOURCE_ROOT}/platform/rv32/h2d.cpp"
                 "${FHEROES2_EMBEDDED_IMAGES}"
             INCLUDE_DIRECTORIES
@@ -450,9 +499,9 @@ if(RISCV_GUEST_COMPILER)
                 guest/cpp_runtime.cpp
                 guest/heap.cpp
                 guest/newlib_stubs.cpp
-                guest/filesystem.c
-                guest/fat32.c
-                guest/block_storage.c
+                ../firmware/filesystem.c
+                ../firmware/fat32.c
+                ../firmware/block_storage.c
                 "${FHEROES2_RV32_SOURCE_ROOT}/platform/rv32/h2d.cpp"
                 "${FHEROES2_EMBEDDED_IMAGES}"
             INCLUDE_DIRECTORIES
@@ -469,10 +518,10 @@ if(RISCV_GUEST_COMPILER)
     endif()
 
     riscv32_add_guest(riscv32-fat32-demo fat32-demo rv32i
-        SOURCES guest/fat32_demo.c guest/fat32.c guest/block_storage.c)
+        SOURCES guest/fat32_demo.c ../firmware/fat32.c ../firmware/block_storage.c)
     add_dependencies(riscv32-fat32-demo riscv32-fat32-test-image)
     riscv32_add_guest(riscv32-fat32-pio-demo fat32-pio-demo rv32i
-        SOURCES guest/fat32_demo.c guest/fat32.c guest/block_storage.c
+        SOURCES guest/fat32_demo.c ../firmware/fat32.c ../firmware/block_storage.c
         OPTIONS -DBLOCK_STORAGE_USE_PIO=1)
     add_dependencies(riscv32-fat32-pio-demo riscv32-fat32-test-image)
 
@@ -486,9 +535,9 @@ if(RISCV_GUEST_COMPILER)
                 guest/cpp_runtime.cpp
                 guest/heap.cpp
                 guest/newlib_stubs.cpp
-                guest/filesystem.c
-                guest/fat32.c
-                guest/block_storage.c
+                ../firmware/filesystem.c
+                ../firmware/fat32.c
+                ../firmware/block_storage.c
             INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/guest
             OPTIONS ${FHEROES2_IMAGE_BENCHMARK_OPTIONS} -DRV32_ENABLE_FILESYSTEM=1
             LIBRARIES ${FHEROES2_IMAGE_BENCHMARK_LIBRARIES})
@@ -508,9 +557,9 @@ if(RISCV_GUEST_COMPILER)
                 guest/cpp_runtime.cpp
                 guest/heap.cpp
                 guest/newlib_stubs.cpp
-                guest/filesystem.c
-                guest/fat32.c
-                guest/block_storage.c
+                ../firmware/filesystem.c
+                ../firmware/fat32.c
+                ../firmware/block_storage.c
                 ${FHEROES2_ENGINE_DIR}/agg_file.cpp
                 ${FHEROES2_ENGINE_DIR}/serialize.cpp
             INCLUDE_DIRECTORIES ${FHEROES2_ENGINE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/guest
@@ -530,9 +579,9 @@ if(RISCV_GUEST_COMPILER)
                 guest/cpp_runtime.cpp
                 guest/heap.cpp
                 guest/newlib_stubs.cpp
-                guest/filesystem.c
-                guest/fat32.c
-                guest/block_storage.c
+                ../firmware/filesystem.c
+                ../firmware/fat32.c
+                ../firmware/block_storage.c
                 ${FHEROES2_ENGINE_DIR}/agg_file.cpp
                 ${FHEROES2_ENGINE_DIR}/serialize.cpp
                 ${FHEROES2_ENGINE_DIR}/tools.cpp
@@ -562,9 +611,9 @@ if(RISCV_GUEST_COMPILER)
                 guest/cpp_runtime.cpp
                 guest/heap.cpp
                 guest/newlib_stubs.cpp
-                guest/filesystem.c
-                guest/fat32.c
-                guest/block_storage.c
+                ../firmware/filesystem.c
+                ../firmware/fat32.c
+                ../firmware/block_storage.c
                 ${FHEROES2_ENGINE_DIR}/agg_file.cpp
                 ${FHEROES2_ENGINE_DIR}/serialize.cpp
                 ${FHEROES2_ENGINE_DIR}/tools.cpp
@@ -592,9 +641,9 @@ if(RISCV_GUEST_COMPILER)
                 guest/cpp_runtime.cpp
                 guest/heap.cpp
                 guest/newlib_stubs.cpp
-                guest/filesystem.c
-                guest/fat32.c
-                guest/block_storage.c
+                ../firmware/filesystem.c
+                ../firmware/fat32.c
+                ../firmware/block_storage.c
                 ${FHEROES2_ENGINE_DIR}/agg_file.cpp
                 ${FHEROES2_ENGINE_DIR}/image.cpp
                 ${FHEROES2_ENGINE_DIR}/image_palette.cpp
@@ -830,16 +879,20 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
             PASS_REGULAR_EXPRESSION "fheroes2 RV32 original main menu ready"
             TIMEOUT 30
         )
+        if("${CMAKE_CURRENT_BINARY_DIR}/guest/music/TRACK42.PCM" IN_LIST music_tracks)
+            set_tests_properties(riscv32-fheroes2-original-main-menu PROPERTIES
+                PASS_REGULAR_EXPRESSION "fheroes2 RV32 original main menu ready.*Music samples queued +[1-9][0-9]*")
+        endif()
         add_test(
             NAME riscv32-fheroes2-battle-only-replay
             COMMAND riscv32-emulator
                 ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2.elf
                 --disk ${RISCV32_FHEROES2_DATA_IMAGE}
-                --mhz 50 --turbo --max-instructions 1600000000
+                --mhz 50 --turbo --max-instructions 1600000000 --stats
                 --input-replay ${CMAKE_CURRENT_SOURCE_DIR}/tests/fheroes2-battle-only.replay
         )
         set_tests_properties(riscv32-fheroes2-battle-only-replay PROPERTIES
-            PASS_REGULAR_EXPRESSION "fheroes2 RV32 Battle Only completed.*Menu flow closed"
+            PASS_REGULAR_EXPRESSION "fheroes2 RV32 Battle Only completed.*Menu flow closed.*Sound samples queued +[1-9][0-9]*"
             TIMEOUT 160
         )
         add_test(
@@ -847,13 +900,43 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
             COMMAND riscv32-emulator
                 ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2.elf
                 --disk ${RISCV32_FHEROES2_DATA_IMAGE}
-                --mhz 50 --turbo --max-instructions 1100000000
+                --mhz 50 --turbo --max-instructions 1900000000
                 --input-replay ${CMAKE_CURRENT_SOURCE_DIR}/tests/fheroes2-menu-extras.replay
         )
         set_tests_properties(riscv32-fheroes2-menu-extras-replay PROPERTIES
             PASS_REGULAR_EXPRESSION "fheroes2 RV32 Credits closed.*fheroes2 RV32 High Scores closed.*Menu flow closed"
             TIMEOUT 160
         )
+        if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/CAMPG01.H2C")
+            add_test(
+                NAME riscv32-fheroes2-campaign-replay
+                COMMAND riscv32-emulator ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2.elf
+                    --disk ${RISCV32_FHEROES2_DATA_IMAGE} --mhz 50 --turbo --max-instructions 1400000000
+                    --input-replay ${CMAKE_CURRENT_SOURCE_DIR}/tests/fheroes2-campaign.replay
+            )
+            set_tests_properties(riscv32-fheroes2-campaign-replay PROPERTIES
+                PASS_REGULAR_EXPRESSION "RV32 campaign map CAMPG01[.]H2C.*Menu flow closed" TIMEOUT 160)
+        endif()
+        if(RISCV32_HEROES2X_AGG AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/CAMP1_01.HXC")
+            add_test(
+                NAME riscv32-fheroes2-expansion-campaign-replay
+                COMMAND riscv32-emulator ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2.elf
+                    --disk ${RISCV32_FHEROES2_DATA_IMAGE} --mhz 50 --turbo --max-instructions 1500000000
+                    --input-replay ${CMAKE_CURRENT_SOURCE_DIR}/tests/fheroes2-expansion-campaign.replay
+            )
+            set_tests_properties(riscv32-fheroes2-expansion-campaign-replay PROPERTIES
+                PASS_REGULAR_EXPRESSION "RV32 campaign map CAMP1_01[.]HXC.*Menu flow closed" TIMEOUT 160)
+        endif()
+        if(RISCV32_HEROES2_MENU_MAPS)
+            add_test(
+                NAME riscv32-fheroes2-hotseat-replay
+                COMMAND riscv32-emulator ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2.elf
+                    --disk ${RISCV32_FHEROES2_DATA_IMAGE} --mhz 50 --turbo --max-instructions 2400000000
+                    --input-replay ${CMAKE_CURRENT_SOURCE_DIR}/tests/fheroes2-hotseat.replay
+            )
+            set_tests_properties(riscv32-fheroes2-hotseat-replay PROPERTIES
+                PASS_REGULAR_EXPRESSION "RV32 Hot Seat player [A-Za-z]+, day 1.*RV32 Hot Seat player [A-Za-z]+, day 1.*Menu flow closed" TIMEOUT 200)
+        endif()
         set(FHEROES2_REPLAY_MAP "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/PANDAMON.MP2")
         if(EXISTS "${FHEROES2_REPLAY_MAP}")
             add_test(
@@ -865,6 +948,7 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
                     -DWORK_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/guest
                     -DHEROES2_AGG=${RISCV32_HEROES2_AGG}
                     -DMAP=${FHEROES2_REPLAY_MAP}
+                    -DBASE_IMAGE=${RISCV32_FHEROES2_DATA_IMAGE}
                     -DSAVE_REPLAY=${CMAKE_CURRENT_SOURCE_DIR}/tests/fheroes2-save.replay
                     -DLOAD_REPLAY=${CMAKE_CURRENT_SOURCE_DIR}/tests/fheroes2-reload.replay
                     -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/run_fheroes2_save_replay.cmake
@@ -882,13 +966,13 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
                 --disk ${RISCV32_FHEROES2_DATA_IMAGE}
                 --mhz 50
                 --turbo
-                --max-instructions 4000000000
+                --max-instructions 5000000000
                 --stats
                 --framebuffer-dump ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2-rendered-siege.ppm
         )
         set_tests_properties(riscv32-fheroes2-world-load-test PROPERTIES
             PASS_REGULAR_EXPRESSION "fheroes2 original neutral battle OK.*fheroes2 turn rollover OK.*fheroes2 rendered field battle OK.*fheroes2 rendered siege battle OK.*fheroes2 RV32 save and reload OK.*fheroes2 weekly growth and monthly rollover OK"
-            FAIL_REGULAR_EXPRESSION "fheroes2 RV32 bootstrap failed"
+            FAIL_REGULAR_EXPRESSION "fheroes2 RV32 bootstrap failed|Instruction limit reached|Emulator fault"
             TIMEOUT 300
         )
     endif()
@@ -1088,14 +1172,14 @@ if(CLANG_FORMAT_EXECUTABLE)
         guest/timer_interrupt_demo.c
         guest/block_storage_demo.c
         guest/block_storage_interrupt_demo.c
-        guest/block_storage.h
-        guest/block_storage.c
-        guest/fat32.h
-        guest/fat32.c
+        ../firmware/block_storage.h
+        ../firmware/block_storage.c
+        ../firmware/fat32.h
+        ../firmware/fat32.c
         guest/fat32_demo.c
         guest/endian.h
-        guest/filesystem.h
-        guest/filesystem.c
+        ../firmware/filesystem.h
+        ../firmware/filesystem.c
         tools/create_fat32_test_image.cpp
     )
 

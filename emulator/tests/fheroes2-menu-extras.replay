@@ -1,5 +1,5 @@
 50000000 key 6          # C: Credits
 580000000 key 41        # Escape: back to main menu
 800000000 key 11        # H: High Scores
-1200000000 key 41       # Escape: back to main menu
-1300000000 key 20       # Q: Quit
+1450000000 key 41       # Escape: back to main menu
+1700000000 key 20       # Q: Quit

@@ -20,8 +20,14 @@ if(NOT save_result EQUAL 0 OR NOT save_output MATCHES "Selected MP2 world loaded
     message(FATAL_ERROR "Save replay failed (${save_result})\n${save_output}\n${save_errors}")
 endif()
 
+set(refreshed_image "${WORK_DIRECTORY}/fheroes2-save-replay-refreshed.img")
 execute_process(
-    COMMAND "${EMULATOR}" "${GUEST}" --disk "${test_image}"
+    COMMAND "${IMAGE_BUILDER}" --refresh-user-disk "${BASE_IMAGE}" "${test_image}" "${refreshed_image}"
+    COMMAND_ERROR_IS_FATAL ANY
+)
+
+execute_process(
+    COMMAND "${EMULATOR}" "${GUEST}" --disk "${refreshed_image}"
         --mhz 50 --turbo --max-instructions 1400000000 --input-replay "${LOAD_REPLAY}"
     RESULT_VARIABLE load_result
     OUTPUT_VARIABLE load_output
@@ -31,4 +37,4 @@ execute_process(
 if(NOT load_result EQUAL 0 OR NOT load_output MATCHES "loaded save /files/save/SLOT1[.]sav.*loaded save /files/save/QUICKSAV[.]sav.*Menu flow closed")
     message(FATAL_ERROR "Load replay failed (${load_result})\n${load_output}\n${load_errors}")
 endif()
-message(STATUS "Saved through the game UI and loaded both files after restarting the emulator.")
+message(STATUS "Saved through the game UI and loaded both files after refreshing the disk assets.")

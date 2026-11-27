@@ -34,9 +34,9 @@ current emulator contract.
   A fourth comparison offloads transform-layer sprite drawing for the common
   fheroes2 transform values 0 (copy) and 1 (skip). Palette transformations
   2 through 15 remain explicit faults until their hardware cost is measured.
-- Bare-metal guest software has a read-only FAT32 layer over the block-storage
-  MMIO contract. It currently supports a volume without an MBR, root-directory
-  8.3 lookup and multi-cluster file reads.
+- The shared firmware reads and writes FAT32 over the block-storage MMIO
+  contract. It supports partitioned and unpartitioned volumes, directory
+  traversal, long names on reads and 8.3 names for newly created files.
 - Optional RV32M support for comparison with software multiplication/division.
 
 ## Memory
@@ -50,6 +50,26 @@ current emulator contract.
 - Devices are controlled through memory-mapped I/O (MMIO).
 
 ## Current MMIO contract
+
+### PCM audio
+
+The emulator exposes two mono unsigned 8-bit PCM voices at `0x10007000`. The
+voices carry effects and music independently. The guest retains each buffer in
+RAM until playback stops or it submits a replacement.
+
+| Offset | Register | Value |
+| --- | --- | --- |
+| `0x00` | Source | Address of samples in guest RAM |
+| `0x04` | Length | Number of bytes, up to 8 MiB |
+| `0x08` | Sample rate | 8,000 to 48,000 Hz |
+| `0x0c` | Voice | 0 for effects, 1 for music |
+| `0x10` | Volume | 0 to 100 |
+| `0x14` | Control | 1 stop, 2 play once, 3 loop |
+| `0x18` | Status | Bit 0 device present, bit 1 selected voice playing |
+
+Registers use aligned 32-bit accesses. The emulator supplies the Windows sink
+and advances the playback status in virtual time. The physical audio device
+can use the same guest interface.
 
 - Debug UART transmit data at `0x10000000` and ready status at `0x10000004`.
 - Timer at `0x10001000`: 64-bit completed-cycle count at offsets

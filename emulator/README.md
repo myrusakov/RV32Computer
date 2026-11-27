@@ -122,25 +122,37 @@ disk image.
 The `fheroes2 RV32` Rider configuration follows the Debug or Release CMake
 profile selected in Rider and includes `--disk-writeback`. It mounts
 `guest/fheroes2-user-data.img` from that profile's build directory, a persistent
-copy initialized from the generated base image. Rebuilding maps, AGG import
-tools or the guest can regenerate `fheroes2-data.img`, but never overwrites this
-user image. Settings are stored as `/fheroes2.cfg`. The Save button or S opens
-four numbered slots. F2 writes `QUICKSAV.sav`. Load Game in either menu lists
-those slots, the quick save and the previous single-slot `RV32SAVE.sav` if
-present. RV32 saves are serialized before touching the previous slot, then
-written to `RV32TMP.sav` and installed with one FAT directory-entry replacement;
-the window displays `Saving...` during this synchronous operation. Debug and
+copy initialized from the generated base image. When the base image changes,
+the build copies `/fheroes2.cfg` and the files in `/files/save` into a refreshed
+image before replacing the persistent copy. The Save button or S opens four
+numbered slots. F2 writes a quick save. Standard, campaign and Hot Seat saves
+use separate sets of slots. Load Game offers a game-type choice when campaign
+or Hot Seat saves are available and can still open the older `RV32SAVE.sav`.
+The campaign loader also offers the most recent completed scenario. RV32 saves
+go through a staging file before one FAT directory-entry replacement. The
+window displays `Saving...` during this synchronous operation. Debug and
 Release have separate build directories and therefore separate persistent disk
 images. To start from a fresh image, move a profile's `fheroes2-user-data.img`
 out of the build directory before rebuilding. The moved image keeps its saves.
 
-Audio, first-run dialogs and the editor are temporarily omitted from the RV32
-menu build until their platform dependencies are ported. New Game opens the original game-type dialog; Cancel returns to the
-main menu, while Standard Game opens the original scenario list. The data image
-contains every `.MP2` map found in `fheroes2/maps`; its FAT32 directory grows to
-as many clusters as the map list requires. Setting the CMake option
-`RISCV32_HEROES2X_AGG` to an original expansion archive adds the archive and
-the `.MX2` maps to newly generated images. Selecting a map opens the original
+The first run creates a configuration with the RV32 defaults, English and a
+640×480 framebuffer. The game starts at the main menu. New Game → Game
+Settings lets the player adjust music and effects. System Options in the
+adventure map also includes audio settings.
+
+New Game opens the original game-type dialog. Standard Game opens the original
+scenario list and Battle Only opens the battle setup. Campaign Game uses the
+original scenario, branch, difficulty and starting-bonus logic. It offers the
+Succession Wars and, with its archive and maps installed, Price of Loyalty.
+Campaigns use static selection and textual briefings on RV32. The desktop build
+is where the Smacker cutscenes and map editor are available. Multiplayer on
+RV32 is Hot Seat for two to six local players, with the original player
+handoff screen and turn order.
+
+The data image contains the `.MP2` and `.H2C` files found in `fheroes2/maps`.
+CMake uses a local `fheroes2/data/HEROES2X.AGG` when present, or the archive
+selected via `RISCV32_HEROES2X_AGG`, to add the expansion's `.MX2` and `.HXC`
+maps. Selecting a standard map opens the original
 scenario setup screen, where difficulty, human color, class and handicap can be
 changed. Select reopens the original map list, Cancel returns to the main menu,
 and Okay passes the selected map and player settings to the original
@@ -168,9 +180,7 @@ now enters the original `Heroes::Action()` dispatcher. The port links the
 original object rules, common dialogs, hero meeting screen and the complete
 battle module with its battle AI. The RV32 entry point disables the engine's
 first-run auto-resolve default, so encounters enter the manual battlefield;
-the `AUTO` control can still enable AI combat from inside a battle. Audio
-requests are accepted by a silent RV32
-backend because no emulated sound device exists yet. Per-object alpha fades
+the `AUTO` control can still enable AI combat from inside a battle. Per-object alpha fades
 complete in one final redraw on RV32 instead of redrawing the full adventure
 viewport thirteen times; the gameplay action itself remains original. Double
 clicking a hero, or clicking an already focused hero on the map, opens the
@@ -183,11 +193,16 @@ The End Turn button now enters the original strategic AI planner for every
 active computer kingdom. Once all opponents finish, `World::NewDay()` applies
 the original daily, weekly and monthly updates, including income, creature
 growth and restored hero movement, before control returns to the human player.
-The original victory and loss conditions are checked between turns; RV32 omits
-only the desktop victory/defeat videos and returns directly to the main menu
-after the result dialog. Save/load data are the next gameplay boundary. The
-other game-type buttons remain visible but disabled until their modes are
-ported.
+The original victory and loss conditions are checked between turns. A campaign
+victory advances to the next scenario or shows the campaign result.
+
+The audio device plays original `M82` effects as 22,050 Hz PCM on one voice.
+Music uses a second voice. When FFmpeg and local `fheroes2/music/homm2_NN.ogg`
+files are available, CMake converts the original tracks to 8,000 Hz mono
+unsigned 8-bit PCM and imports them into `/music`. The option
+`RISCV32_HEROES2_PCM_MUSIC` controls this conversion. The Windows framebuffer
+window uses the host audio output. Headless runs count the submitted samples
+in `--stats` and keep the same guest-side playback state.
 
 `riscv32-fheroes2-world-load-test` exercises the same boundary headlessly. It
 chooses the first single-player MP2 map on the FAT32 image, loads it through the
@@ -468,7 +483,7 @@ validates the complete AGG directory, filename hashes and data ranges, and then
 requires the resources used by the main menu, New Game dialog and Standard Game
 scenario setup screen. This includes the original backgrounds, buttons, cursor,
 normal and small fonts, and `KB.PAL`. The archive is copied to
-`DATA/HEROES2.AGG` in a generated 96 MiB FAT32 image; the source archive and the
+`DATA/HEROES2.AGG` in a generated 128 MiB FAT32 image; the source archive and the
 generated image are not added to Git. The same image also contains a small set
 of original `.MP2` maps under `MAPS/` for exercising scenario discovery and
 selection on RV32.
@@ -803,9 +818,9 @@ CPU; it therefore uses polling for the data-ready handshake.
 
 ### Guest FAT32 layer
 
-`guest/block_storage.c` wraps both MMIO transfer modes behind the same
+`../firmware/block_storage.c` wraps both MMIO transfer modes behind the same
 sector-read function. Defining `BLOCK_STORAGE_USE_PIO` selects PIO at compile
-time; otherwise it uses DMA. `guest/fat32.c` builds a filesystem layer on top
+time; otherwise it uses DMA. `../firmware/fat32.c` builds a filesystem layer on top
 without knowing which transport was selected. The current FAT32 subset:
 
 - mounts a FAT32 volume stored directly in the image, without an MBR partition

@@ -1,3 +1,4 @@
+#include "riscv32/audio_output.h"
 #include "riscv32/display_window.h"
 #include "riscv32/elf_loader.h"
 #include "riscv32/function_profiler.h"
@@ -532,6 +533,11 @@ void printStatistics(const riscv32::Machine& machine, const Options& options, co
     printMetric(output, "Framebuffer writes", stats.framebufferWrites);
     printMetric(output, "Framebuffer bytes read", stats.framebufferReadBytes);
     printMetric(output, "Framebuffer bytes written", stats.framebufferWrittenBytes);
+    if (stats.audioSamplesSubmitted[0] != 0U || stats.audioSamplesSubmitted[1] != 0U)
+    {
+        printMetric(output, "Sound samples queued", stats.audioSamplesSubmitted[0]);
+        printMetric(output, "Music samples queued", stats.audioSamplesSubmitted[1]);
+    }
     printMetric(output, "Branches", stats.branches);
     printMetric(output, "Branches taken", stats.branchesTaken);
 
@@ -1021,6 +1027,7 @@ int main(const int argc, char** argv)
         }
     }
 
+    riscv32::AudioOutput audioOutput;
     riscv32::DisplayWindow displayWindow;
     bool windowOpen = false;
     bool stoppedByWindow = false;
@@ -1034,6 +1041,11 @@ int main(const int argc, char** argv)
         }
         windowOpen = displayWindow.update(machine, true);
         stoppedByWindow = !windowOpen;
+        machine.setAudioOutput(
+            [&audioOutput](uint32_t voice, const uint8_t* samples, uint32_t length, uint32_t rate, uint32_t volume, bool loop)
+            {
+                audioOutput.play(voice, samples, length, rate, volume, loop);
+            });
     }
 
     const uint64_t pacingClockHz = options.turbo ? 0U : options.clockHz;
@@ -1086,6 +1098,11 @@ int main(const int argc, char** argv)
             waitForVirtualTime(start, currentCycle, pacingClockHz);
             lastPacingCycle = currentCycle;
         }
+    }
+
+    for (uint32_t voice = 0; voice < riscv32::AUDIO_VOICE_COUNT; ++voice)
+    {
+        audioOutput.play(voice, nullptr, 0, 0, 0, false);
     }
 
     if (windowOpen && !displayWindow.update(machine, true))

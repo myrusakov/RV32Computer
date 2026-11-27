@@ -1,0 +1,10 @@
+70000000 key 17         # N: New Game
+135000000 key 6         # C: Campaign
+200000000 key 18        # O: The Succession Wars, when both sets are present
+275000000 key 30        # 1: Roland
+375000000 key 31        # 2: Choose a starting bonus
+450000000 key 40        # Start the scenario
+800000000 key 40        # Dismiss scenario messages
+950000000 key 40
+1250000000 key 41       # Back to the main menu
+1350000000 key 20       # Q: Quit

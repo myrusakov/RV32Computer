@@ -1032,6 +1032,53 @@ void testElfAndUartIntegration()
     CHECK(machine.debugRead32(static_cast<uint32_t>(program.size())) == 0U);
 }
 
+void testAudio()
+{
+    riscv32::Machine machine(4096U, false, 1000000U);
+    const std::vector<uint8_t> samples{0U, 128U, 255U, 128U};
+    const auto writeAudioRegister = [](int offset, uint32_t source) { return encodeS(offset, source, 1, 2); };
+    loadAndReset(machine, words({writeAudioRegister(0, 3), writeAudioRegister(4, 4), writeAudioRegister(8, 5), writeAudioRegister(12, 6),
+                                 writeAudioRegister(16, 7), writeAudioRegister(20, 8), encodeI(24, 1, 2, 9, 0x03),
+                                 writeAudioRegister(20, 10), encodeI(24, 1, 2, 11, 0x03), 0x00100073U}));
+    CHECK(machine.loadImage(riscv32::RAM_BASE, samples));
+    machine.setRegister(1, riscv32::AUDIO_BASE);
+    machine.setRegister(3, riscv32::RAM_BASE);
+    machine.setRegister(4, static_cast<uint32_t>(samples.size()));
+    machine.setRegister(5, 8000U);
+    machine.setRegister(6, 1U);
+    machine.setRegister(7, 60U);
+    machine.setRegister(8, riscv32::AUDIO_LOOP);
+    machine.setRegister(10, riscv32::AUDIO_STOP);
+
+    unsigned starts = 0;
+    unsigned stops = 0;
+    machine.setAudioOutput([&](uint32_t voice, const uint8_t* data, uint32_t size, uint32_t rate, uint32_t volume, bool loop)
+    {
+        CHECK(voice == 1U);
+        if (data == nullptr)
+        {
+            ++stops;
+            return;
+        }
+        ++starts;
+        CHECK(size == samples.size());
+        CHECK(std::equal(samples.begin(), samples.end(), data, data + size));
+        CHECK(rate == 8000U);
+        CHECK(volume == 60U);
+        CHECK(loop);
+    });
+    while (machine.step())
+    {
+    }
+    CHECK(machine.stopReason() == riscv32::StopReason::ebreak);
+    CHECK(starts == 1U);
+    CHECK(stops == 1U);
+    CHECK(machine.registerValue(9) == (riscv32::AUDIO_PRESENT | riscv32::AUDIO_BUSY));
+    CHECK(machine.registerValue(11) == riscv32::AUDIO_PRESENT);
+    CHECK(machine.statistics().audioSamplesSubmitted[0] == 0U);
+    CHECK(machine.statistics().audioSamplesSubmitted[1] == samples.size());
+}
+
 void testStackDiagnostics()
 {
     constexpr uint32_t loadStackTopIntoSp = 0x88000137U;
@@ -1106,6 +1153,7 @@ int main()
     testBlockStorage();
     testBlockStoragePio();
     testBlockStorageInterrupt();
+    testAudio();
     testInputController();
     testElfAndUartIntegration();
     testElfSymbolsAndFunctionProfiler();

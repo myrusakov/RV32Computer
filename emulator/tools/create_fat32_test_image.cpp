@@ -13,7 +13,7 @@
 namespace
 {
 constexpr std::size_t SECTOR_SIZE = 512U;
-constexpr uint32_t TOTAL_SECTORS = 196608U;
+constexpr uint32_t TOTAL_SECTORS = 262144U;
 constexpr uint16_t RESERVED_SECTORS = 32U;
 constexpr uint8_t FAT_COUNT = 2U;
 constexpr uint32_t FAT_SECTORS = (TOTAL_SECTORS * sizeof(uint32_t) + SECTOR_SIZE - 1U) / SECTOR_SIZE;
@@ -37,12 +37,19 @@ struct SyntheticAggEntry
     std::string_view payload;
 };
 
-struct ImportedMap
+struct ImportedFile
 {
     std::string path;
     std::string shortName;
     std::vector<uint8_t> contents;
     uint32_t firstCluster{0U};
+};
+
+struct ImportedDirectory
+{
+    std::vector<ImportedFile> files;
+    uint32_t firstCluster{0U};
+    uint32_t clusterCount{0U};
 };
 
 constexpr std::array<SyntheticAggEntry, 6> SYNTHETIC_AGG_ENTRIES{{
@@ -252,7 +259,7 @@ bool readFile(const std::string& path, std::vector<uint8_t>& contents)
     return true;
 }
 
-bool makeFatShortName(const std::string& path, const std::vector<ImportedMap>& existingMaps, std::string& shortName)
+bool makeFatShortName(const std::string& path, const std::vector<ImportedFile>& existingMaps, std::string& shortName)
 {
     const std::size_t separator = path.find_last_of("/\\");
     const std::string filename = path.substr(separator == std::string::npos ? 0U : separator + 1U);
@@ -261,7 +268,7 @@ bool makeFatShortName(const std::string& path, const std::vector<ImportedMap>& e
     const std::string extension = dot == std::string::npos ? std::string{} : filename.substr(dot + 1U);
     if (base.empty() || extension.size() > 3U)
     {
-        std::cerr << "Map filename is not FAT 8.3 compatible: " << filename << '\n';
+        std::cerr << "Filename is not FAT 8.3 compatible: " << filename << '\n';
         return false;
     }
 
@@ -289,7 +296,7 @@ bool makeFatShortName(const std::string& path, const std::vector<ImportedMap>& e
     const auto isUsed = [&existingMaps](const std::string& candidate)
     {
         return std::any_of(existingMaps.begin(), existingMaps.end(),
-                           [&candidate](const ImportedMap& map) { return map.shortName == candidate; });
+                           [&candidate](const ImportedFile& file) { return file.shortName == candidate; });
     };
 
     if (uppercaseBase.size() <= 8U)
@@ -452,9 +459,16 @@ void createFileSystemInformation(std::vector<uint8_t>& image, const uint32_t add
     }
 }
 
+void writeClusterChain(std::vector<uint8_t>& image, uint32_t fatIndex, uint32_t first, uint32_t count)
+{
+    for (uint32_t i = 0U; i < count; ++i)
+    {
+        writeFatEntry(image, fatIndex, first + i, i + 1U < count ? first + i + 1U : 0x0fffffffU);
+    }
+}
+
 void createAllocationTables(std::vector<uint8_t>& image, const uint32_t resourceClusterCount,
-                            const uint32_t baseArchiveClusterCount, const uint32_t mapsDirectoryCluster,
-                            const uint32_t mapsDirectoryClusterCount, const std::vector<ImportedMap>& maps,
+                            const uint32_t baseArchiveClusterCount, const ImportedDirectory& maps, const ImportedDirectory& music,
                             const uint32_t filesDirectoryCluster, const uint32_t saveDirectoryCluster)
 {
     for (uint32_t fatIndex = 0U; fatIndex < FAT_COUNT; ++fatIndex)
@@ -475,22 +489,12 @@ void createAllocationTables(std::vector<uint8_t>& image, const uint32_t resource
             const bool lastArchiveCluster = i + 1U == baseArchiveClusterCount || i + 1U == resourceClusterCount;
             writeFatEntry(image, fatIndex, cluster, lastArchiveCluster ? 0x0fffffffU : cluster + 1U);
         }
-        if (!maps.empty())
+        for (const ImportedDirectory* directory : {&maps, &music})
         {
-            for (uint32_t i = 0U; i < mapsDirectoryClusterCount; ++i)
+            writeClusterChain(image, fatIndex, directory->firstCluster, directory->clusterCount);
+            for (const ImportedFile& file : directory->files)
             {
-                const uint32_t cluster = mapsDirectoryCluster + i;
-                writeFatEntry(image, fatIndex, cluster,
-                              i + 1U < mapsDirectoryClusterCount ? cluster + 1U : 0x0fffffffU);
-            }
-            for (const ImportedMap& map : maps)
-            {
-                const uint32_t clusterCount = clusterCountForSize(map.contents.size());
-                for (uint32_t i = 0U; i < clusterCount; ++i)
-                {
-                    const uint32_t cluster = map.firstCluster + i;
-                    writeFatEntry(image, fatIndex, cluster, i + 1U < clusterCount ? cluster + 1U : 0x0fffffffU);
-                }
+                writeClusterChain(image, fatIndex, file.firstCluster, clusterCountForSize(file.contents.size()));
             }
         }
         writeFatEntry(image, fatIndex, filesDirectoryCluster, 0x0fffffffU);
@@ -498,18 +502,24 @@ void createAllocationTables(std::vector<uint8_t>& image, const uint32_t resource
     }
 }
 
-void createRootDirectory(std::vector<uint8_t>& image, const uint32_t mapsDirectoryCluster,
+void createRootDirectory(std::vector<uint8_t>& image, const ImportedDirectory& maps, const ImportedDirectory& music,
                          const uint32_t filesDirectoryCluster)
 {
     const std::size_t rootOffset = clusterOffset(ROOT_CLUSTER);
     writeDirectoryEntry(image, rootOffset, "HEROES  TXT", 0x20U, TEXT_FILE_FIRST_CLUSTER, TEXT_FILE_SIZE);
     writeDirectoryEntry(image, rootOffset + 32U, "DATA       ", 0x10U, DATA_DIRECTORY_CLUSTER, 0U);
-    if (mapsDirectoryCluster != 0U)
+    std::size_t offset = rootOffset + 64U;
+    if (maps.firstCluster != 0U)
     {
-        writeDirectoryEntry(image, rootOffset + 64U, "MAPS       ", 0x10U, mapsDirectoryCluster, 0U);
+        writeDirectoryEntry(image, offset, "MAPS       ", 0x10U, maps.firstCluster, 0U);
+        offset += 32U;
     }
-    writeDirectoryEntry(image, rootOffset + (mapsDirectoryCluster != 0U ? 96U : 64U), "FILES      ", 0x10U,
-                        filesDirectoryCluster, 0U);
+    if (music.firstCluster != 0U)
+    {
+        writeDirectoryEntry(image, offset, "MUSIC      ", 0x10U, music.firstCluster, 0U);
+        offset += 32U;
+    }
+    writeDirectoryEntry(image, offset, "FILES      ", 0x10U, filesDirectoryCluster, 0U);
 }
 
 void createSaveDirectories(std::vector<uint8_t>& image, const uint32_t filesDirectoryCluster,
@@ -525,22 +535,37 @@ void createSaveDirectories(std::vector<uint8_t>& image, const uint32_t filesDire
     writeDirectoryEntry(image, saveOffset + 32U, "..         ", 0x10U, filesDirectoryCluster, 0U);
 }
 
-void createMapsDirectory(std::vector<uint8_t>& image, const uint32_t mapsDirectoryCluster,
-                         const std::vector<ImportedMap>& maps)
+void allocateDirectory(ImportedDirectory& directory, uint32_t& nextFreeCluster)
 {
-    if (maps.empty())
+    if (directory.files.empty())
     {
         return;
     }
-
-    const std::size_t directoryOffset = clusterOffset(mapsDirectoryCluster);
-    writeDirectoryEntry(image, directoryOffset, ".          ", 0x10U, mapsDirectoryCluster, 0U);
-    writeDirectoryEntry(image, directoryOffset + 32U, "..         ", 0x10U, ROOT_CLUSTER, 0U);
-    for (std::size_t i = 0U; i < maps.size(); ++i)
+    directory.firstCluster = nextFreeCluster;
+    directory.clusterCount = clusterCountForSize((directory.files.size() + 2U) * 32U);
+    nextFreeCluster += directory.clusterCount;
+    for (ImportedFile& file : directory.files)
     {
-        writeDirectoryEntry(image, directoryOffset + (i + 2U) * 32U, maps[i].shortName, 0x20U, maps[i].firstCluster,
-                            static_cast<uint32_t>(maps[i].contents.size()));
-        writeBytes(image, clusterOffset(maps[i].firstCluster), maps[i].contents);
+        file.firstCluster = nextFreeCluster;
+        nextFreeCluster += clusterCountForSize(file.contents.size());
+    }
+}
+
+void createImportedDirectory(std::vector<uint8_t>& image, const ImportedDirectory& directory)
+{
+    if (directory.files.empty())
+    {
+        return;
+    }
+    const std::size_t directoryOffset = clusterOffset(directory.firstCluster);
+    writeDirectoryEntry(image, directoryOffset, ".          ", 0x10U, directory.firstCluster, 0U);
+    writeDirectoryEntry(image, directoryOffset + 32U, "..         ", 0x10U, ROOT_CLUSTER, 0U);
+    for (std::size_t i = 0U; i < directory.files.size(); ++i)
+    {
+        const ImportedFile& file = directory.files[i];
+        writeDirectoryEntry(image, directoryOffset + (i + 2U) * 32U, file.shortName, 0x20U, file.firstCluster,
+                            static_cast<uint32_t>(file.contents.size()));
+        writeBytes(image, clusterOffset(file.firstCluster), file.contents);
     }
 }
 
@@ -580,18 +605,62 @@ void createTextFile(std::vector<uint8_t>& image)
 }
 } // namespace
 
+bool refreshUserDisk(const char* basePath, const char* userPath, const char* outputPath);
+
+static bool importFile(ImportedDirectory& directory, std::string path)
+{
+    ImportedFile file;
+    file.path = std::move(path);
+    if (!makeFatShortName(file.path, directory.files, file.shortName) || !readFile(file.path, file.contents))
+    {
+        return false;
+    }
+    directory.files.emplace_back(std::move(file));
+    return true;
+}
+
+static bool importFilesFromList(ImportedDirectory& directory, const char* listPath)
+{
+    std::ifstream list(listPath);
+    if (!list)
+    {
+        std::cerr << "Cannot open asset list: " << listPath << '\n';
+        return false;
+    }
+    std::string path;
+    while (std::getline(list, path))
+    {
+        if (!path.empty() && path.back() == '\r')
+        {
+            path.pop_back();
+        }
+        if (!path.empty() && !importFile(directory, path))
+        {
+            return false;
+        }
+    }
+    return list.eof();
+}
+
 int main(const int argc, char** const argv)
 {
+    if (argc == 5 && std::string_view(argv[1]) == "--refresh-user-disk")
+    {
+        return refreshUserDisk(argv[2], argv[3], argv[4]) ? 0 : 1;
+    }
     if (argc < 2)
     {
         std::cerr << "Usage: riscv32-fat32-image-builder <output.img> [--heroes2-agg <HEROES2.AGG>]"
-                     " [--heroes2x-agg <HEROES2X.AGG>] [--map <FILE.MP2|FILE.MX2>]...\n";
+                     " [--heroes2x-agg <HEROES2X.AGG>] [--map <FILE.MP2|FILE.MX2|FILE.H2C|FILE.HXC>]..."
+                     " [--music <TRACKNN.PCM>]... [--map-list <file>] [--music-list <file>]\n";
+        std::cerr << "       riscv32-fat32-image-builder --refresh-user-disk <base.img> <user.img> <output.img>\n";
         return 1;
     }
 
     std::string heroes2AggPath;
     std::string heroes2xAggPath;
-    std::vector<ImportedMap> maps;
+    ImportedDirectory maps;
+    ImportedDirectory music;
     for (int index = 2; index < argc; index += 2)
     {
         if (index + 1 >= argc)
@@ -609,15 +678,19 @@ int main(const int argc, char** const argv)
         {
             heroes2xAggPath = argv[index + 1];
         }
-        else if (option == "--map")
+        else if (option == "--map" || option == "--music")
         {
-            ImportedMap map;
-            map.path = argv[index + 1];
-            if (!makeFatShortName(map.path, maps, map.shortName) || !readFile(map.path, map.contents))
+            if (!importFile(option == "--map" ? maps : music, argv[index + 1]))
             {
                 return 1;
             }
-            maps.emplace_back(std::move(map));
+        }
+        else if (option == "--map-list" || option == "--music-list")
+        {
+            if (!importFilesFromList(option == "--map-list" ? maps : music, argv[index + 1]))
+            {
+                return 1;
+            }
         }
         else
         {
@@ -646,15 +719,9 @@ int main(const int argc, char** const argv)
     }
     const uint32_t expansionCluster = HEROES2_AGG_FILE_CLUSTER + heroes2ClusterCount;
     const uint32_t resourceClusterCount = heroes2ClusterCount + clusterCountForSize(heroes2xAgg.size());
-    const uint32_t firstClusterAfterResources = HEROES2_AGG_FILE_CLUSTER + resourceClusterCount;
-    const uint32_t mapsDirectoryCluster = maps.empty() ? 0U : firstClusterAfterResources;
-    const uint32_t mapsDirectoryClusterCount = maps.empty() ? 0U : clusterCountForSize((maps.size() + 2U) * 32U);
-    uint32_t nextFreeCluster = firstClusterAfterResources + mapsDirectoryClusterCount;
-    for (ImportedMap& map : maps)
-    {
-        map.firstCluster = nextFreeCluster;
-        nextFreeCluster += clusterCountForSize(map.contents.size());
-    }
+    uint32_t nextFreeCluster = HEROES2_AGG_FILE_CLUSTER + resourceClusterCount;
+    allocateDirectory(maps, nextFreeCluster);
+    allocateDirectory(music, nextFreeCluster);
     const uint32_t filesDirectoryCluster = nextFreeCluster++;
     const uint32_t saveDirectoryCluster = nextFreeCluster++;
     const uint32_t additionalAllocatedClusterCount = nextFreeCluster - HEROES2_AGG_FILE_CLUSTER;
@@ -670,12 +737,12 @@ int main(const int argc, char** const argv)
     std::vector<uint8_t> image(static_cast<std::size_t>(TOTAL_SECTORS) * SECTOR_SIZE, 0U);
     createBootSector(image);
     createFileSystemInformation(image, additionalAllocatedClusterCount, nextFreeCluster);
-    createAllocationTables(image, resourceClusterCount, heroes2ClusterCount, mapsDirectoryCluster,
-                           mapsDirectoryClusterCount, maps, filesDirectoryCluster, saveDirectoryCluster);
-    createRootDirectory(image, mapsDirectoryCluster, filesDirectoryCluster);
+    createAllocationTables(image, resourceClusterCount, heroes2ClusterCount, maps, music, filesDirectoryCluster, saveDirectoryCluster);
+    createRootDirectory(image, maps, music, filesDirectoryCluster);
     createDataDirectory(image, static_cast<uint32_t>(syntheticAgg.size()), static_cast<uint32_t>(heroes2Agg.size()),
                         expansionCluster, static_cast<uint32_t>(heroes2xAgg.size()));
-    createMapsDirectory(image, mapsDirectoryCluster, maps);
+    createImportedDirectory(image, maps);
+    createImportedDirectory(image, music);
     createSaveDirectories(image, filesDirectoryCluster, saveDirectoryCluster);
     writeBytes(image, clusterOffset(AGG_FILE_CLUSTER), syntheticAgg);
     writeBytes(image, clusterOffset(LONG_NAME_AGG_FILE_CLUSTER), syntheticAgg);
@@ -708,7 +775,7 @@ int main(const int argc, char** const argv)
             std::cout << "  " << resource << " OK\n";
         }
     }
-    for (const ImportedMap& map : maps)
+    for (const ImportedFile& map : maps.files)
     {
         std::cout << "Imported map " << map.path << " (" << map.contents.size() << " bytes)\n";
     }

@@ -117,6 +117,19 @@ void Machine::reset(const uint32_t entryPoint)
     _storagePioData = 0U;
     _storagePioDataReady = false;
     _storageDirty = false;
+    _audioSource = 0;
+    _audioLength = 0;
+    _audioRate = 0;
+    _audioVoice = 0;
+    _audioVolume = 100;
+    _audioEndUs.fill(0);
+    if (_audioOutput)
+    {
+        for (uint32_t voice = 0; voice < AUDIO_VOICE_COUNT; ++voice)
+        {
+            _audioOutput(voice, nullptr, 0, 0, 0, false);
+        }
+    }
     initializeStackDiagnostics();
     _stopReason = StopReason::none;
     _error.clear();
@@ -913,6 +926,77 @@ void Machine::completeStorage()
     ++_statistics.storageCompletedCommands;
 }
 
+void Machine::setAudioOutput(AudioOutput output)
+{
+    _audioOutput = std::move(output);
+}
+
+uint64_t Machine::audioTimeMicroseconds() const
+{
+    return _clockHz == 0U ? _statistics.cycles / 10U : virtualMicroseconds();
+}
+
+bool Machine::writeAudio(const uint32_t address, const uint32_t value)
+{
+    switch (address)
+    {
+    case AUDIO_SOURCE:
+        _audioSource = value;
+        return true;
+    case AUDIO_LENGTH:
+        _audioLength = value;
+        return true;
+    case AUDIO_RATE:
+        _audioRate = value;
+        return true;
+    case AUDIO_VOICE:
+        _audioVoice = value;
+        return true;
+    case AUDIO_VOLUME:
+        _audioVolume = std::min(value, 100U);
+        return true;
+    case AUDIO_CONTROL:
+        break;
+    default:
+        return fail("Write to unknown or read-only audio register " + hexValue(address));
+    }
+
+    if (_audioVoice >= AUDIO_VOICE_COUNT)
+    {
+        return fail("Invalid audio voice");
+    }
+    if (value == AUDIO_STOP)
+    {
+        _audioEndUs[_audioVoice] = 0;
+        if (_audioOutput)
+        {
+            _audioOutput(_audioVoice, nullptr, 0, 0, 0, false);
+        }
+        return true;
+    }
+
+    const uint64_t bufferEnd = static_cast<uint64_t>(_audioSource) + _audioLength;
+    if ((value != AUDIO_PLAY && value != AUDIO_LOOP) || _audioLength == 0 || _audioLength > AUDIO_MAX_BYTES ||
+        _audioSource < RAM_BASE || bufferEnd > static_cast<uint64_t>(RAM_BASE) + _ram.size() ||
+        _audioRate < 8000U || _audioRate > 48000U)
+    {
+        return fail("Invalid PCM audio command");
+    }
+
+    const bool loop = value == AUDIO_LOOP;
+    const uint64_t duration = (static_cast<uint64_t>(_audioLength) * 1000000U + _audioRate - 1U) / _audioRate;
+    const uint64_t now = audioTimeMicroseconds();
+    _audioEndUs[_audioVoice] = loop || duration > std::numeric_limits<uint64_t>::max() - now
+                                   ? std::numeric_limits<uint64_t>::max()
+                                   : now + duration;
+    _statistics.audioSamplesSubmitted[_audioVoice] += _audioLength;
+    if (_audioOutput)
+    {
+        _audioOutput(_audioVoice, _ram.data() + (_audioSource - RAM_BASE), _audioLength, _audioRate, _audioVolume, loop);
+    }
+    return true;
+}
+
 uint64_t Machine::virtualMicroseconds() const
 {
     constexpr uint64_t microsecondsPerSecond = 1000000U;
@@ -1262,6 +1346,17 @@ bool Machine::readMemory(const uint32_t address, const unsigned width, uint32_t&
         return true;
     }
 
+    if (address == AUDIO_STATUS && width == 4U)
+    {
+        ++_statistics.mmioReads;
+        value = AUDIO_PRESENT;
+        if (_audioVoice < AUDIO_VOICE_COUNT && audioTimeMicroseconds() < _audioEndUs[_audioVoice])
+        {
+            value |= AUDIO_BUSY;
+        }
+        return true;
+    }
+
     return fail("Read from unmapped address " + hexValue(address));
 }
 
@@ -1486,6 +1581,16 @@ bool Machine::writeMemory(const uint32_t address, const unsigned width, const ui
         default:
             return fail("Write to unknown storage register " + hexValue(address));
         }
+    }
+
+    if (address >= AUDIO_BASE && address < AUDIO_END)
+    {
+        if (width != 4U)
+        {
+            return fail("Audio registers require 32-bit writes");
+        }
+        ++_statistics.mmioWrites;
+        return writeAudio(address, value);
     }
 
     if (address >= ROM_BASE && end <= static_cast<uint64_t>(ROM_BASE) + ROM_SIZE)
