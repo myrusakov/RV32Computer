@@ -10,7 +10,7 @@ endif()
 
 execute_process(
     COMMAND "${EMULATOR}" "${GUEST}" --disk "${test_image}" --disk-writeback
-        --mhz 50 --turbo --max-instructions 2000000000 --input-replay "${SAVE_REPLAY}"
+        --mhz 50 --turbo --max-instructions 3100000000 --input-replay "${SAVE_REPLAY}"
     RESULT_VARIABLE save_result
     OUTPUT_VARIABLE save_output
     ERROR_VARIABLE save_errors
@@ -28,13 +28,14 @@ execute_process(
 
 execute_process(
     COMMAND "${EMULATOR}" "${GUEST}" --disk "${refreshed_image}"
-        --mhz 50 --turbo --max-instructions 1400000000 --input-replay "${LOAD_REPLAY}"
+        --mhz 50 --turbo --max-instructions 2300000000 --input-replay "${LOAD_REPLAY}"
     RESULT_VARIABLE load_result
     OUTPUT_VARIABLE load_output
     ERROR_VARIABLE load_errors
     TIMEOUT 130
 )
-if(NOT load_result EQUAL 0 OR NOT load_output MATCHES "loaded save /files/save/SLOT1[.]sav.*loaded save /files/save/QUICKSAV[.]sav.*Menu flow closed")
+string(TOUPPER "${load_output}" normalized_load_output)
+if(NOT load_result EQUAL 0 OR NOT normalized_load_output MATCHES "LOADED SAVE /FILES/SAVE/SLOT1[.]SAV.*LOADED SAVE /FILES/SAVE/SLOT1004[.]SAV.*LOADED SAVE /FILES/SAVE/QUICKSAV[.]SAV.*MENU FLOW CLOSED")
     message(FATAL_ERROR "Load replay failed (${load_result})\n${load_output}\n${load_errors}")
 endif()
-message(STATUS "Saved through the game UI and loaded both files after refreshing the disk assets.")
+message(STATUS "Saved through the game UI and loaded slots 1 and 1004 and Quick Save after refreshing the disk assets.")

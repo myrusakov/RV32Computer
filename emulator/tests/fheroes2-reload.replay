@@ -1,10 +1,13 @@
 # Boot the same disk in a new emulator process.
-50000000 key 15        # L: Load Game
-120000000 mouse 177 118 1
-121000000 mouse 177 118 0 # Slot 1
-950000000 key 41       # Escape: back to main menu
-1100000000 key 15      # L: Load Game
-1240000000 mouse 178 278 1
-1241000000 mouse 178 278 0 # Quick Save
-2100000000 key 41      # Escape: back to main menu
-2200000000 key 20      # Q: Quit
+70000000 key 15        # L: Load Game
+140000000 key 40       # Enter: Slot 1
+1030000000 key 41      # Escape: back to main menu
+1190000000 key 15      # L: Load Game
+1330000000 key 81      # Down: Slot 1004
+1420000000 key 40      # Load
+2340000000 key 41      # Escape: back to main menu
+2520000000 key 15      # L: Load Game
+2660000000 key 77      # End: Quick Save
+2770000000 key 40      # Load
+3660000000 key 41      # Escape: back to main menu
+3850000000 key 20      # Q: Quit

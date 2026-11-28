@@ -819,7 +819,7 @@ static enum Fat32Result update_file_entry(struct Fat32Volume* const volume, cons
 }
 
 static enum Fat32Result find_short_entry_slot(struct Fat32Volume* const volume, const uint32_t directoryCluster,
-                                              const uint8_t shortName[11], uint32_t* const sectorFound,
+                                              const uint8_t shortName[11], const int allowExtend, uint32_t* const sectorFound,
                                               uint16_t* const offsetFound, int* const exists)
 {
     uint32_t freeSector = 0u;
@@ -884,7 +884,25 @@ static enum Fat32Result find_short_entry_slot(struct Fat32Volume* const volume, 
                 *exists = 0;
                 return FAT32_OK;
             }
-            return FAT32_ERROR_NO_SPACE;
+            if (!allowExtend)
+            {
+                return FAT32_ERROR_NOT_FOUND;
+            }
+            uint32_t extension = 0u;
+            enum Fat32Result extensionResult = allocate_cluster(volume, &extension);
+            if (extensionResult != FAT32_OK)
+            {
+                return extensionResult;
+            }
+            extensionResult = set_fat_entry(volume, cluster, extension);
+            if (extensionResult != FAT32_OK)
+            {
+                return extensionResult;
+            }
+            *sectorFound = cluster_first_sector(volume, extension);
+            *offsetFound = 0u;
+            *exists = 0;
+            return FAT32_OK;
         }
         cluster = next;
     }
@@ -932,7 +950,7 @@ enum Fat32Result fat32_open_path_mode(struct Fat32Volume* const volume, const ch
     uint16_t directoryOffset = 0u;
     int exists = 0;
     enum Fat32Result result =
-        find_short_entry_slot(volume, directoryCluster, shortName, &directorySector, &directoryOffset, &exists);
+        find_short_entry_slot(volume, directoryCluster, shortName, create, &directorySector, &directoryOffset, &exists);
     if (result != FAT32_OK)
     {
         return result;
@@ -1073,7 +1091,7 @@ enum Fat32Result fat32_replace_path(struct Fat32Volume* const volume, const char
     uint32_t sourceSector = 0u;
     uint16_t sourceOffset = 0u;
     int sourceExists = 0;
-    result = find_short_entry_slot(volume, sourceDirectory, sourceName, &sourceSector, &sourceOffset, &sourceExists);
+    result = find_short_entry_slot(volume, sourceDirectory, sourceName, 0, &sourceSector, &sourceOffset, &sourceExists);
     if (result != FAT32_OK || !sourceExists)
     {
         return result == FAT32_OK ? FAT32_ERROR_NOT_FOUND : result;
@@ -1098,11 +1116,23 @@ enum Fat32Result fat32_replace_path(struct Fat32Volume* const volume, const char
     uint32_t destinationSector = 0u;
     uint16_t destinationOffset = 0u;
     int destinationExists = 0;
-    result = find_short_entry_slot(volume, destinationDirectory, destinationName, &destinationSector,
+    result = find_short_entry_slot(volume, destinationDirectory, destinationName, 0, &destinationSector,
                                    &destinationOffset, &destinationExists);
-    if (result != FAT32_OK)
+    if (result != FAT32_OK && result != FAT32_ERROR_NOT_FOUND)
     {
         return result;
+    }
+    if (!destinationExists)
+    {
+        if (!read_sector(volume, sourceSector))
+        {
+            return FAT32_ERROR_STORAGE;
+        }
+        for (uint32_t i = 0u; i < 11u; ++i)
+        {
+            volume->sector[sourceOffset + i] = destinationName[i];
+        }
+        return write_sector(volume, sourceSector) ? FAT32_OK : FAT32_ERROR_STORAGE;
     }
 
     uint32_t oldDestinationFirstCluster = 0u;
@@ -1110,15 +1140,12 @@ enum Fat32Result fat32_replace_path(struct Fat32Volume* const volume, const char
     {
         return FAT32_ERROR_STORAGE;
     }
-    if (destinationExists)
+    const uint8_t* const oldEntry = &volume->sector[destinationOffset];
+    if ((oldEntry[11] & FAT32_ATTRIBUTE_DIRECTORY) != 0u)
     {
-        const uint8_t* const oldEntry = &volume->sector[destinationOffset];
-        if ((oldEntry[11] & FAT32_ATTRIBUTE_DIRECTORY) != 0u)
-        {
-            return FAT32_ERROR_UNSUPPORTED;
-        }
-        oldDestinationFirstCluster = ((uint32_t)read_le16(&oldEntry[20]) << 16u) | read_le16(&oldEntry[26]);
+        return FAT32_ERROR_UNSUPPORTED;
     }
+    oldDestinationFirstCluster = ((uint32_t)read_le16(&oldEntry[20]) << 16u) | read_le16(&oldEntry[26]);
 
     if (sourceSector == destinationSector)
     {

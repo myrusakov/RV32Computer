@@ -36,7 +36,7 @@ current emulator contract.
   2 through 15 remain explicit faults until their hardware cost is measured.
 - The shared firmware reads and writes FAT32 over the block-storage MMIO
   contract. It supports partitioned and unpartitioned volumes, directory
-  traversal, long names on reads and 8.3 names for newly created files.
+  traversal and growth, long names on reads and 8.3 names for newly created files.
 - Optional RV32M support for comparison with software multiplication/division.
 
 ## Memory

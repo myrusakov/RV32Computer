@@ -124,9 +124,11 @@ profile selected in Rider and includes `--disk-writeback`. It mounts
 `guest/fheroes2-user-data.img` from that profile's build directory, a persistent
 copy initialized from the generated base image. When the base image changes,
 the build copies `/fheroes2.cfg` and the files in `/files/save` into a refreshed
-image before replacing the persistent copy. The Save button or S opens four
-numbered slots. F2 writes a quick save. Standard, campaign and Hot Seat saves
-use separate sets of slots. Load Game offers a game-type choice when campaign
+image before replacing the persistent copy. The Save button or S opens a
+scrollable list of 1,004 numbered slots. Use **Go to Slot** to enter a number,
+or press Home or End to reach the first or last slot. F2 writes a quick save.
+Standard, campaign and Hot Seat each have their own numbered slots and share
+the disk's available space. Load Game lists occupied slots and offers a game-type choice when campaign
 or Hot Seat saves are available and can still open the older `RV32SAVE.sav`.
 The campaign loader also offers the most recent completed scenario. RV32 saves
 go through a staging file before one FAT directory-entry replacement. The

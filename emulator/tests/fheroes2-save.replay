@@ -8,9 +8,12 @@
 800000000 key 40
 950000000 key 40
 1150000000 key 22       # S: Save
-1250000000 mouse 177 158 1
-1251000000 mouse 177 158 0 # Slot 1
+1250000000 key 40       # Enter: Slot 1
 2600000000 key 40       # Dismiss the save result
-2700000000 key 59       # F2: Quick Save
-4200000000 key 41       # Escape: back to main menu
-4300000000 key 20       # Q: Quit
+2700000000 key 22       # Open the list again
+2800000000 key 77       # End: Slot 1004
+2900000000 key 40       # Save
+4250000000 key 40       # Dismiss the save result
+4380000000 key 59       # F2: Quick Save
+5950000000 key 41       # Escape: back to main menu
+6120000000 key 20       # Q: Quit
