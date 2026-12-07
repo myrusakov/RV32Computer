@@ -1,7 +1,9 @@
 70000000 key 17
 135000000 key 6
-200000000 key 8         # E: The Price of Loyalty
-275000000 key 30        # 1: The Price of Loyalty campaign
+200000000 mouse 525 139 1
+201000000 mouse 525 139 0 # Expansion Campaign
+275000000 mouse 520 58 1
+276000000 mouse 520 58 0  # The Price of Loyalty campaign
 375000000 key 31
 450000000 key 40
 800000000 key 40

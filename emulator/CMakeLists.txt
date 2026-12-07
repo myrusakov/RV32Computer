@@ -919,6 +919,13 @@ if(RISCV32_EMULATOR_BUILD_TESTS)
         endif()
         if(RISCV32_HEROES2X_AGG AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../fheroes2/maps/CAMP1_01.HXC")
             add_test(
+                NAME riscv32-fheroes2-campaign-selectors
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_campaign_selectors.py"
+                    $<TARGET_FILE:riscv32-emulator> "${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2.elf"
+                    "${RISCV32_FHEROES2_DATA_IMAGE}"
+            )
+            set_tests_properties(riscv32-fheroes2-campaign-selectors PROPERTIES TIMEOUT 150)
+            add_test(
                 NAME riscv32-fheroes2-expansion-campaign-replay
                 COMMAND riscv32-emulator ${CMAKE_CURRENT_BINARY_DIR}/guest/fheroes2.elf
                     --disk ${RISCV32_FHEROES2_DATA_IMAGE} --mhz 50 --turbo --max-instructions 1500000000
