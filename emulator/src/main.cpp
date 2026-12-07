@@ -79,6 +79,7 @@ struct Options
     bool printStats = false;
     bool turbo = false;
     bool showWindow = false;
+    bool closeWindowOnExit = false;
     bool profile = false;
     std::size_t profileTop = 20U;
     std::string statsJsonPath;
@@ -93,7 +94,7 @@ void printUsage(const char* executable)
     std::cerr << "Usage: " << executable
               << " <program.elf> [--mhz N|unlimited] [--ram-mib N] [--max-instructions N] [--enable-m] [--stats]"
                  " [--max-frames N] [--stats-json FILE] [--framebuffer-dump FILE] [--disk FILE]"
-                 " [--disk-writeback] [--window] [--input-replay FILE]"
+                 " [--disk-writeback] [--window] [--close-on-exit] [--input-replay FILE]"
                  " [--turbo] [--profile] [--profile-top N]\n";
 }
 
@@ -141,6 +142,10 @@ bool parseOptions(const int argc, char** argv, Options& options)
         else if (argument == "--window")
         {
             options.showWindow = true;
+        }
+        else if (argument == "--close-on-exit")
+        {
+            options.closeWindowOnExit = true;
         }
         else if (argument == "--input-replay" && i + 1 < argc)
         {
@@ -1180,7 +1185,7 @@ int main(const int argc, char** argv)
         exitCode = 3;
     }
 
-    if (windowOpen)
+    if (windowOpen && !options.closeWindowOnExit)
     {
         displayWindow.showStopped();
         while (displayWindow.update(machine, true))

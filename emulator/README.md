@@ -594,6 +594,7 @@ riscv32-emulator <program.elf>
   [--disk FILE]
   [--disk-writeback]
   [--window]
+  [--close-on-exit]
   [--turbo]
   [--profile]
   [--profile-top N]
@@ -637,6 +638,10 @@ percentile and maximum instructions and cycles per frame, plus estimated FPS at
 5, 10, 25 and 50 MHz. `--max-frames N` stops successfully after `N` complete
 frames, which makes repeatable automated benchmarks possible. Startup work
 before the first present is included in the first frame.
+
+`--window` keeps the final framebuffer visible after the run. The Rider
+configuration for fheroes2 adds `--close-on-exit` to close the window
+automatically after statistics and disk writeback.
 
 ## Virtual timer and interrupts
 
